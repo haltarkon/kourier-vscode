@@ -1,0 +1,138 @@
+{
+  "name": "kourier-vscode",
+  "displayName": "Kourier",
+  "description": "Your Signal and WhatsApp chats in VS Code: a chat list in the side bar, each chat in a tab.",
+  "version": "0.0.1",
+  "publisher": "kourier",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "extensionKind": [
+    "ui"
+  ],
+  "categories": [
+    "Other"
+  ],
+  "main": "./out/src/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "kourier",
+          "title": "Kourier",
+          "icon": "media/kourier.svg"
+        }
+      ]
+    },
+    "views": {
+      "kourier": [
+        {
+          "id": "kourier.chats",
+          "name": "Chats",
+          "icon": "media/kourier.svg"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "kourier.chats",
+        "when": "kourier.state != connected && kourier.state != disconnected",
+        "contents": "Connecting to the Kourier engine…\n[Show Log](command:kourier.showLog)"
+      },
+      {
+        "view": "kourier.chats",
+        "when": "kourier.state == disconnected",
+        "contents": "Kourier is not connected to its engine.\n[Reconnect](command:kourier.reconnect)\n[Show Log](command:kourier.showLog)"
+      },
+      {
+        "view": "kourier.chats",
+        "when": "kourier.state == connected",
+        "contents": "No chats yet."
+      }
+    ],
+    "commands": [
+      {
+        "command": "kourier.openChat",
+        "title": "Open Chat",
+        "category": "Kourier"
+      },
+      {
+        "command": "kourier.reconnect",
+        "title": "Reconnect to the Engine",
+        "category": "Kourier",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "kourier.stopEngine",
+        "title": "Stop the Engine",
+        "category": "Kourier"
+      },
+      {
+        "command": "kourier.showLog",
+        "title": "Show Log",
+        "category": "Kourier"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "kourier.openChat",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "kourier.reconnect",
+          "when": "view == kourier.chats && kourier.state == disconnected",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Kourier",
+      "properties": {
+        "kourier.enginePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Path of the `kourier-engine` binary. Empty: `kourier-engine` on `PATH`."
+        },
+        "kourier.engineArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "More arguments for the engine, for example `--fixture` to try the extension on the test network."
+        },
+        "kourier.socketPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The engine's socket. Empty: `$XDG_RUNTIME_DIR/kourier-vscode/engine.sock`."
+        },
+        "kourier.notifications": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification for a new message while this window has the focus and the chat is not in front."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -p . -w",
+    "test": "tsc -p . && node --test out/test/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/vscode": "1.100.0",
+    "typescript": "5.9.3"
+  }
+}
