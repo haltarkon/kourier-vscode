@@ -1,0 +1,70 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* The Link tab. VS Code's theme variables only, except the QR card: dark modules on white in
+   every theme, as a phone's camera needs (the Qt app's QR card is its exception too). */
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  line-height: 1.45;
+}
+
+#page { max-width: 640px; margin: 0 auto; padding: 28px 24px 40px; }
+.title { font-size: 1.6em; font-weight: 600; margin: 0 0 6px; }
+.hint, .explain { margin: 0 0 16px; }
+.quiet, .note { color: var(--vscode-descriptionForeground); font-size: 0.92em; }
+
+.scan { display: flex; flex-wrap: wrap; align-items: center; gap: 20px 28px; margin: 8px 0 12px; }
+.qr { background: #fff; padding: 8px; border-radius: 6px; line-height: 0; flex: none; }
+.qr svg { width: 232px; height: 232px; display: block; }
+.qr path { fill: #000; }
+.steps { margin: 0; padding-left: 1.4em; flex: 1 1 220px; min-width: 200px; }
+.steps li { margin: 0 0 8px; padding-left: 4px; }
+
+.code {
+  font-family: var(--vscode-editor-font-family);
+  font-size: 2em; letter-spacing: 0.18em; font-weight: 600; margin: 8px 0 12px;
+}
+.emoji { display: flex; gap: 28px; margin: 8px 0 12px; }
+.emoji .glyph { text-align: center; min-width: 64px; }
+.emoji .big { font-size: 3em; line-height: 1.2; }
+
+.waiting { display: flex; align-items: center; gap: 8px; margin: 12px 0; color: var(--vscode-descriptionForeground); }
+.spinner {
+  width: 16px; height: 16px; border-radius: 50%; flex: none;
+  border: 2px solid var(--vscode-descriptionForeground);
+  border-right-color: transparent;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+progress { width: 100%; max-width: 360px; accent-color: var(--vscode-progressBar-background); }
+
+.fields { display: grid; gap: 4px; max-width: 360px; margin: 0 0 12px; }
+.fields label { margin-top: 8px; }
+.fields input {
+  font: inherit; padding: 4px 6px;
+  background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px;
+}
+.fields input:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
+.error {
+  margin: 12px 0; padding: 6px 10px; border-radius: 2px;
+  background: var(--vscode-inputValidation-errorBackground);
+  border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));
+}
+
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+button {
+  font: inherit; padding: 4px 14px; min-height: 28px; border: none; border-radius: 2px; cursor: pointer;
+  background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground);
+}
+button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+button.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+button:disabled { opacity: 0.5; cursor: default; }
+button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }

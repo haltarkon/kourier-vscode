@@ -12,7 +12,7 @@
 //     wwait <title> <js> [ms]     poll until that chat tab's expression is truthy
 //     wclick <title> <selector>   click the middle of the last element matching <selector> in that chat
 //                                 tab (the tab must be in front)
-// A chat tab is named by a part of its header title ("" = any).
+// A chat tab is named by a part of its header title, the Link tab by "Link: <heading>" ("" = any).
 const args = process.argv.slice(2);
 let port = Number(process.env.KOURIER_CDP_PORT || 9431);
 let title = "";
@@ -77,10 +77,13 @@ function webviewTargets(all) {
   );
 }
 
+// A chat tab is named by its header's title, the Link tab by "Link: " and its page's heading.
 const IN_DOC = (expr) =>
   `(() => { const f = document.getElementById('active-frame'); const doc = f && f.contentDocument;` +
-  ` if (!doc || !doc.getElementById('log')) return { skip: true };` +
-  ` return { title: doc.getElementById('title').textContent, value: (${expr}) }; })()`;
+  ` if (!doc) return { skip: true }; const chat = doc.getElementById('log'); const link = doc.getElementById('page');` +
+  ` if (!chat && !link) return { skip: true };` +
+  ` const title = chat ? doc.getElementById('title').textContent : 'Link: ' + (doc.querySelector('#page .title')?.textContent ?? '');` +
+  ` return { title, value: (${expr}) }; })()`;
 
 async function chatTabs(expr) {
   const all = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();

@@ -16,12 +16,16 @@ export const Methods = {
   clientFocus: "client.focus",
   avatarGet: "avatar.get",
   engineStop: "engine.stop",
+  loginStart: "login.start",
+  loginSubmit: "login.submit",
+  loginCancel: "login.cancel",
   chatsDiff: "chats.diff",
   accountsChanged: "accounts.changed",
   chatDiff: "chat.diff",
   chatHeader: "chat.header",
   notify: "notify",
   engineClosing: "engine.closing",
+  loginView: "login.view",
 } as const;
 
 export const ErrorCode = {
@@ -30,6 +34,8 @@ export const ErrorCode = {
   notFound: 3,
   noHello: 4,
   protocol: 5,
+  loginBusy: 6,
+  unavailable: 7,
 } as const;
 
 export type Account = { 
@@ -430,6 +436,16 @@ client: string,
  */
 protocol: number, };
 
+export type LinkNetwork = { 
+/**
+ * The network's key, as [`Account::network`] names it and [`LoginStartParams`] takes it.
+ */
+network: string, 
+/**
+ * Its name ("Signal").
+ */
+name: string, };
+
 export type HelloResult = { 
 /**
  * The engine's [`crate::PROTOCOL`].
@@ -454,7 +470,12 @@ clientId: number,
 /**
  * The accounts as they stand.
  */
-accounts: Array<Account>, };
+accounts: Array<Account>, 
+/**
+ * The networks a new account can be linked on here ([`crate::method::LOGIN_START`]), in
+ * the order the engine offers them. An older engine sends none.
+ */
+networks: Array<LinkNetwork>, };
 
 export type ChatsSubscribeResult = { 
 /**
@@ -540,6 +561,130 @@ mime: string,
  */
 data: string, };
 
+export type LoginStartParams = { 
+/**
+ * The network's key.
+ */
+network: string, };
+
+export type LoginValue = { 
+/**
+ * The field's id ([`LoginField::id`]).
+ */
+id: string, 
+/**
+ * What was typed (never logged).
+ */
+value: string, };
+
+export type LoginSubmitParams = { 
+/**
+ * One per field.
+ */
+values: Array<LoginValue>, };
+
+export type LoginField = { 
+/**
+ * The key of its value in [`LoginSubmitParams`].
+ */
+id: string, 
+/**
+ * Its label.
+ */
+label: string, 
+/**
+ * `text`, `secret` or `phone`.
+ */
+kind: string, 
+/**
+ * What it holds at first.
+ */
+value: string, 
+/**
+ * It must not be empty.
+ */
+required: boolean, 
+/**
+ * The quiet line under it (empty: none).
+ */
+note: string, };
+
+export type LoginEmoji = { 
+/**
+ * The emoji.
+ */
+glyph: string, 
+/**
+ * Its name (for the screen reader).
+ */
+name: string, };
+
+export type LoginView = { 
+/**
+ * What to draw: `waiting`, `qr`, `code`, `emoji`, `input`, `progress`, `done`, `failed`.
+ */
+kind: string, 
+/**
+ * The step's id (`device-name`, `qr`, `linking`, `done`, …).
+ */
+step: string, 
+/**
+ * The network's key.
+ */
+network: string, 
+/**
+ * The heading.
+ */
+title: string, 
+/**
+ * The line below it.
+ */
+hint: string, 
+/**
+ * Numbered instructions (empty: the hint stands alone).
+ */
+steps: Array<string>, 
+/**
+ * The line above input fields (empty: none).
+ */
+explain: string, 
+/**
+ * The QR code's text (a secret: never logged); empty when the step shows none.
+ */
+qr: string, 
+/**
+ * The QR code is replaced while the page waits (the page says so).
+ */
+rotates: boolean, 
+/**
+ * The pairing code to type on the phone (a secret); empty when none.
+ */
+code: string, 
+/**
+ * Emoji to compare.
+ */
+emoji: Array<LoginEmoji>, 
+/**
+ * Input fields.
+ */
+fields: Array<LoginField>, 
+/**
+ * Progress 0 … 1, or -1 when it cannot be told.
+ */
+progress: number, 
+/**
+ * The error of a failed step.
+ */
+error: string, 
+/**
+ * "Try Again" is offered (a new [`crate::method::LOGIN_START`] does it).
+ */
+retry: boolean, 
+/**
+ * The label of the button that leaves a failed link (empty: none).
+ */
+leave: string, };
+
 export type Empty = Record<string, never>;
 
 export type ChatsDiff = { 
@@ -599,6 +744,12 @@ title: string,
  * We are mentioned.
  */
 mentionsMe: boolean, };
+
+export type LoginViewEvent = { 
+/**
+ * The page, or `None` when the link is over.
+ */
+view: LoginView | null, };
 
 export type EngineClosing = { 
 /**

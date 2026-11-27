@@ -2,12 +2,14 @@
 // Kourier in VS Code: the chat list in the side bar, each chat in a tab, all of it drawn from
 // the one `kourier-engine` every window of the user shares over a socket (decisions D1-D4 of
 // the research note). This file wires the pieces: the connection, the tree, the tabs, the focus
-// report the engine needs for notifications and read marks.
+// report the engine needs for notifications and read marks, and the Link tab of a new account.
 
 import * as vscode from "vscode";
 import { Avatars } from "./avatars";
 import { Client } from "./client";
 import { connectOrStart, defaultSocket } from "./engine";
+import { LinkPanel } from "./link";
+import { pickNetwork } from "./linkflow";
 import { ChatPanel, type PanelHost } from "./panel";
 import { Connection } from "./rpc";
 import { ChatTree } from "./tree";
@@ -35,6 +37,7 @@ class Kourier implements vscode.Disposable, PanelHost {
   private current?: Client;
   private connecting?: Promise<void>;
   private readonly panels = new Map<number, ChatPanel>();
+  private link?: LinkPanel;
   private editor?: vscode.TextEditor;
   private readonly subs: vscode.Disposable[] = [];
   private disposed = false;
@@ -60,6 +63,7 @@ class Kourier implements vscode.Disposable, PanelHost {
       vscode.commands.registerCommand("kourier.reconnect", () => this.connect()),
       vscode.commands.registerCommand("kourier.stopEngine", () => this.stopEngine()),
       vscode.commands.registerCommand("kourier.showLog", () => this.out.show(true)),
+      vscode.commands.registerCommand("kourier.addAccount", () => this.addAccount()),
       vscode.window.onDidChangeActiveTextEditor((e) => {
         if (e) this.editor = e;
       }),
@@ -126,6 +130,7 @@ class Kourier implements vscode.Disposable, PanelHost {
       return;
     }
     this.current = client;
+    this.setLinkContext(client);
     this.setState("connected");
     const fixture = client.hello?.fixture ? ", test network" : "";
     this.log(
@@ -145,9 +150,16 @@ class Kourier implements vscode.Disposable, PanelHost {
         if (row) p.panel.iconPath = this.tree.icon(row);
       }
       this.markVisibleRead();
+      this.link?.onChats();
     });
     client.on("accounts", () => {
-      if (client === this.current) this.log(`${client.accounts.length} account(s)`);
+      if (client !== this.current) return;
+      this.log(`${client.accounts.length} account(s)`);
+      this.setLinkContext(client);
+      this.link?.onAccounts();
+    });
+    client.on("loginView", (v) => {
+      if (client === this.current) this.link?.onView(v);
     });
     client.on("chatDiff", (d) => this.panels.get(d.chat)?.onDiff(d));
     client.on("chatHeader", (h) => this.panels.get(h.chat)?.onHeader(h.header));
@@ -157,6 +169,7 @@ class Kourier implements vscode.Disposable, PanelHost {
       this.log(`disconnected: ${reason}`);
       this.current = undefined;
       for (const p of this.panels.values()) p.onClosed(`Not connected: ${reason}.`);
+      this.link?.onClosed(reason);
       this.tree.refresh();
       if (!this.disposed) this.failed(`Not connected: ${reason}.`);
     });
@@ -172,6 +185,32 @@ class Kourier implements vscode.Disposable, PanelHost {
   private setState(s: "connecting" | "connected" | "disconnected"): void {
     if (s !== "disconnected") this.view.message = undefined;
     void vscode.commands.executeCommand("setContext", "kourier.state", s);
+  }
+
+  /**
+   * `kourier.noAccounts` and `kourier.linkable` (`signal`, `other`, `none`) choose the empty side
+   * bar's text and its Link button.
+   */
+  private setLinkContext(client: Client): void {
+    const net = pickNetwork(client.networks);
+    const linkable = !net ? "none" : net.network === "Signal" ? "signal" : "other";
+    void vscode.commands.executeCommand("setContext", "kourier.noAccounts", client.accounts.length === 0);
+    void vscode.commands.executeCommand("setContext", "kourier.linkable", linkable);
+  }
+
+  /** Add Account: the Link tab (one per window; the engine links for one window at a time). */
+  private addAccount(): void {
+    if (this.link) {
+      this.link.reveal();
+      return;
+    }
+    if (!this.client()) {
+      void vscode.window.showWarningMessage("Kourier is not connected to its engine.", "Reconnect").then((pick) => {
+        if (pick) void this.connect();
+      });
+      return;
+    }
+    this.link = new LinkPanel(this, () => (this.link = undefined));
   }
 
   private openChat(id: number): void {
@@ -252,6 +291,7 @@ class Kourier implements vscode.Disposable, PanelHost {
     this.disposed = true;
     for (const p of [...this.panels.values()]) p.dispose();
     this.panels.clear();
+    this.link?.dispose();
     this.current?.dispose();
     this.current = undefined;
     for (const s of this.subs) s.dispose();

@@ -5,11 +5,23 @@ The chats come from `kourier-engine`, a headless Kourier that every VS Code wind
 user shares over a private socket. It is its own linked device (`--profile vscode`), separate
 from the Kourier app.
 
-Status: X1, the skeleton. It runs against the engine's test network (`--fixture`) only.
-Linking a real account (X2) is a later step.
+Status: X2, linking. An account is linked from VS Code (Signal, as its own device). The link
+is checked against the engine's test network only so far: the first run against Signal's real
+servers, on the test account, waits for the user's go.
 
 ## What it does
 
+- **Linking an account.** With no account, the empty side bar offers **Link Signal** (or **Add
+  Account** when the engine offers another network only). The button, and the command
+  `Kourier: Add Account`, open a **Link** tab like a chat tab:
+  - it shows the engine's link pages: the device name, the QR code with the numbered steps (the
+    code is drawn in the extension; the page never gets its text), progress, and a failure with
+    **Try Again**;
+  - one link at a time over all windows: another window is told "Another Window Is Linking";
+  - closing the tab, or Cancel, stops the link on the engine;
+  - the tab closes itself once the new account is in the list with a chat (or 5 s after it
+    appears, for an account with no chat yet).
+  - No history comes with the link: the chats start empty.
 - **Side bar.** The view "Chats" in its own activity-bar entry lists the chats:
   - one row per chat, with its avatar (or a monogram), the title, and the last message as the
     description;
@@ -56,6 +68,9 @@ Linking a real account (X2) is a later step.
 | `src/diff.ts` | the list ops, the same rules as `ListDiff::apply` |
 | `src/tree.ts`, `src/avatars.ts`, `src/sweep.ts` | the side bar list, its decorations and badge; round avatar SVGs in a private runtime directory (`avatars-<pid>-…`; a window that was killed leaves its directory, the next start removes it) |
 | `src/panel.ts`, `media/chat.js`, `media/chat.css` | a chat tab: the webview, its page and its look |
+| `src/linkflow.ts` | the link's states: start, the engine's pages, submit, cancel, the extension's own error pages, when the tab closes (tested without VS Code) |
+| `src/link.ts`, `media/link.js`, `media/link.css` | the Link tab: the webview around `linkflow.ts`, its page and its look (the QR card is black on white in every theme) |
+| `src/qr.ts` | a QR encoder without dependencies (byte mode, versions 1-40, levels L/M/Q/H) and its SVG path |
 | `src/extension.ts` | activation, commands, focus report, read marks, notifications |
 | `test/` | unit tests of the parts that run without VS Code (`node --test`) |
 | `scripts/` | the hidden run: VS Code in a nested KWin against a fixture engine, driven over CDP |
@@ -65,8 +80,11 @@ Linking a real account (X2) is a later step.
 ```bash
 npm ci
 npm run compile
-npm test                     # framing, list ops, held notifications, the avatar sweep, engine start/attach against a fake engine
+npm test                     # framing, list ops, held notifications, the avatar sweep, engine start/attach, the QR encoder, the link flow
 ```
+
+The QR encoder is also checked by decoding: `scripts/qr-dump.mjs` writes the matrices of the
+check cases, and `python3 -I scripts/qr-check.py out` decodes them with OpenCV (any Python with `cv2`).
 
 The hidden run uses a `kourier-engine` debug binary built in a kourier checkout. It shows no
 window on the desktop and makes no sound, and it contacts no network:
@@ -74,13 +92,18 @@ window on the desktop and makes no sound, and it contacts no network:
 ```bash
 KOURIER_ENGINE=/path/to/kourier-engine scripts/run-hidden.sh
 node scripts/check-hidden.mjs /path/to/shots     # the X1 proof, with screenshots
+KOURIER_LINK=1 KOURIER_ENGINE=/path/to/kourier-engine scripts/run-hidden.sh   # no account at the start
+node scripts/check-link.mjs /path/to/shots       # the X2 proof: link tab, Cancel, QR, a second window told it waits, the account listed
 touch .run/stop      # the scope ends after the engine's 20 s grace time
 systemctl --user stop kourier-vscode-run.scope   # or at once
 ```
 
 `run-hidden.sh` starts VS Code in `kwin_wayland --virtual` under `dbus-run-session`, inside
 the user scope `kourier-vscode-run` (6 GB memory cap, 20 min timeout). VS Code gets its own user
-data, extensions and XDG directories in `.run/`, and the engine gets `--fixture --arrivals`.
+data, extensions and XDG directories in `.run/`, and the engine gets `--fixture --arrivals`
+(`KOURIER_LINK=1`: `--fixture --fixture-link`, no account, a link adds the fake one;
+`KOURIER_LINK=hold`: the first QR code stays, for pictures). Each start empties `.run/`: keep
+screenshots outside it.
 The extension is installed there as a link with its `extensions.json` entry, not loaded with
 `--extensionDevelopmentPath`: VS Code reuses an Extension Development Host window for a
 second such start, so there would be one window only.

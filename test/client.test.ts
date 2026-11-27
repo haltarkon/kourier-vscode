@@ -54,3 +54,31 @@ test("notifications in the same chunk as an answer of the start apply on top of 
   );
   client.dispose();
 });
+
+test("the link's pages come as loginView events, and the hello's networks are kept", async () => {
+  const { client, lines, push } = pair();
+  const started = client.start("test");
+  await tick();
+  const hello = lines.find((l) => l.method === "hello")!;
+  const networks = [{ network: "Fake", name: "Test Network" }];
+  push({ jsonrpc: "2.0", id: hello.id, result: { protocol: 1, engine: "t", accounts: [], fixture: true, networks } });
+  await tick();
+  const sub = lines.find((l) => l.method === "chats.subscribe")!;
+  push({ jsonrpc: "2.0", id: sub.id, result: { rows: [], unreadTotal: 0 } });
+  await started;
+  assert.deepEqual(client.networks, networks);
+  const seen: unknown[] = [];
+  client.on("loginView", (v) => seen.push(v));
+  const answer = client.loginStart("Fake");
+  await tick();
+  const start = lines.find((l) => l.method === "login.start")! as { id: number; params?: unknown };
+  assert.deepEqual(start.params, { network: "Fake" });
+  push(
+    { jsonrpc: "2.0", id: start.id, result: { kind: "waiting" } },
+    { jsonrpc: "2.0", method: "login.view", params: { view: { kind: "qr" } } },
+    { jsonrpc: "2.0", method: "login.view", params: { view: null } },
+  );
+  assert.equal((await answer).kind, "waiting");
+  assert.deepEqual(seen, [{ kind: "qr" }, null]);
+  client.dispose();
+});

@@ -51,7 +51,22 @@
       },
       {
         "view": "kourier.chats",
-        "when": "kourier.state == connected",
+        "when": "kourier.state == connected && kourier.noAccounts && kourier.linkable == signal",
+        "contents": "No account is linked yet.\n[Link Signal](command:kourier.addAccount)"
+      },
+      {
+        "view": "kourier.chats",
+        "when": "kourier.state == connected && kourier.noAccounts && kourier.linkable == other",
+        "contents": "No account is linked yet.\n[Add Account](command:kourier.addAccount)"
+      },
+      {
+        "view": "kourier.chats",
+        "when": "kourier.state == connected && kourier.noAccounts && kourier.linkable == none",
+        "contents": "No account is linked, and this engine cannot link one."
+      },
+      {
+        "view": "kourier.chats",
+        "when": "kourier.state == connected && !kourier.noAccounts",
         "contents": "No chats yet."
       }
     ],
@@ -60,6 +75,12 @@
         "command": "kourier.openChat",
         "title": "Open Chat",
         "category": "Kourier"
+      },
+      {
+        "command": "kourier.addAccount",
+        "title": "Add Account",
+        "category": "Kourier",
+        "icon": "$(add)"
       },
       {
         "command": "kourier.reconnect",
@@ -83,9 +104,18 @@
         {
           "command": "kourier.openChat",
           "when": "false"
+        },
+        {
+          "command": "kourier.addAccount",
+          "when": "kourier.state == connected && kourier.linkable != none"
         }
       ],
       "view/title": [
+        {
+          "command": "kourier.addAccount",
+          "when": "view == kourier.chats && kourier.state == connected && kourier.linkable != none",
+          "group": "navigation"
+        },
         {
           "command": "kourier.reconnect",
           "when": "view == kourier.chats && kourier.state == disconnected",

@@ -3,6 +3,8 @@
 # Starts VS Code with this extension in a private nested KWin (no window on the desktop, no
 # sound), against a fixture engine: `--fixture --arrivals`, nothing contacts a network.
 #   KOURIER_ENGINE=/path/to/kourier-engine scripts/run-hidden.sh     (returns at once)
+#   KOURIER_LINK=1 ...                     no account at the start: Add Account links the fake one
+#   KOURIER_LINK=hold ...                  the same, and its first QR code stays (for pictures)
 #   scripts/cdp.mjs --title ws-a shot a.png                           (drive it)
 #   touch .run/stop                                                   (end it; or systemctl --user stop kourier-vscode-run.scope)
 # Everything lives in .run/ (gitignored): user data, extensions, the socket, the logs.
@@ -14,10 +16,16 @@ arrivals=${KOURIER_ARRIVALS:-60:5000}
 port=${KOURIER_CDP_PORT:-9431}
 rm -rf "$run" && mkdir -p "$run"/{config,data,cache,udd/User,exts,ws-a,ws-b,sock} || exit 1
 chmod 700 "$run/sock"
+if [ -n "${KOURIER_LINK:-}" ]; then
+  args='"--fixture", "--fixture-link"'
+  [ "$KOURIER_LINK" = hold ] && args="$args, \"--hold-link\""
+else
+  args="\"--fixture\", \"--arrivals\", \"$arrivals\""
+fi
 cat > "$run/udd/User/settings.json" <<JSON
 {
   "kourier.enginePath": "$engine",
-  "kourier.engineArgs": ["--fixture", "--arrivals", "$arrivals", "--grace", "20"],
+  "kourier.engineArgs": [$args, "--grace", "20"],
   "kourier.socketPath": "$run/sock/engine.sock",
   "workbench.startupEditor": "none",
   "workbench.tips.enabled": false,

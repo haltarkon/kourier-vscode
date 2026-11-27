@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // This window's view of the engine: the hello, the chat list kept by its diffs, the accounts,
-// the open chats' events, the focus report and the avatars.
+// the open chats' events, the focus report, the avatars and the link of a new account.
 
 import { EventEmitter } from "node:events";
 import { applyOps } from "./diff";
@@ -18,6 +18,10 @@ import {
   type EngineClosing,
   type FocusParams,
   type HelloResult,
+  type LinkNetwork,
+  type LoginValue,
+  type LoginView,
+  type LoginViewEvent,
   type NotifyEvent,
   type SendResult,
   Methods,
@@ -30,6 +34,8 @@ export interface ClientEvents {
   chatDiff: [ChatDiff];
   chatHeader: [ChatHeaderEvent];
   notify: [NotifyEvent];
+  /** The page of this window's link; `null`: the link is over (done or cancelled). */
+  loginView: [LoginView | null];
   closed: [string];
 }
 
@@ -125,6 +131,29 @@ export class Client extends EventEmitter<ClientEvents> {
     return p;
   }
 
+  /** The networks this engine can link an account of (none: nothing to offer). */
+  get networks(): LinkNetwork[] {
+    return this.hello?.networks ?? [];
+  }
+
+  /**
+   * Starts a link of this network (or starts it again after a failure): the answer is its first
+   * page, `loginView` brings the rest. One window links at a time: another gets `loginBusy`.
+   */
+  loginStart(network: string): Promise<LoginView> {
+    return this.conn.request<LoginView>(Methods.loginStart, { network });
+  }
+
+  /** The values of the page's input fields. */
+  loginSubmit(values: LoginValue[]): Promise<unknown> {
+    return this.conn.request(Methods.loginSubmit, { values });
+  }
+
+  /** Cancels this window's link (nothing happens when it has none). */
+  loginCancel(): Promise<unknown> {
+    return this.conn.request(Methods.loginCancel);
+  }
+
   dispose(): void {
     this.conn.close("this window closed");
   }
@@ -154,6 +183,9 @@ export class Client extends EventEmitter<ClientEvents> {
         break;
       case Methods.notify:
         this.emit("notify", params as NotifyEvent);
+        break;
+      case Methods.loginView:
+        this.emit("loginView", (params as LoginViewEvent).view);
         break;
       case Methods.engineClosing:
         this.closeReason = `the engine stopped (${(params as EngineClosing).reason})`;
