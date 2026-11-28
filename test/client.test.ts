@@ -82,3 +82,20 @@ test("the link's pages come as loginView events, and the hello's networks are ke
   assert.deepEqual(seen, [{ kind: "qr" }, null]);
   client.dispose();
 });
+
+test("an edit sends the offer the editor was given, and null without one", async () => {
+  const { client, lines } = pair();
+  void client.edit(1, 5, "text", 42).catch(() => undefined);
+  void client.edit(1, 5, "text").catch(() => undefined);
+  await tick();
+  const sent = (lines as unknown as { method: string; params: { offer: number | null; markdown: boolean } }[]).filter(
+    (l) => l.method === "message.edit",
+  );
+  assert.deepEqual(
+    sent.map((l) => [l.params.offer, l.params.markdown]),
+    [
+      [42, true],
+      [null, true],
+    ],
+  );
+});

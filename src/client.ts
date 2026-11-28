@@ -11,12 +11,20 @@ import {
   type AvatarResult,
   type ChatDiff,
   type ChatHeaderEvent,
+  type ChatNotice,
   type ChatOpenResult,
   type ChatRow,
   type ChatsDiff,
   type ChatsSubscribeResult,
+  type EditTarget,
   type EngineClosing,
+  type DeleteParams,
+  type EditParams,
+  type EditTargetParams,
   type FocusParams,
+  type MarkUnreadParams,
+  type ReactParams,
+  type SendParams,
   type HelloResult,
   type LinkNetwork,
   type LoginValue,
@@ -34,6 +42,8 @@ export interface ClientEvents {
   chatDiff: [ChatDiff];
   chatHeader: [ChatHeaderEvent];
   notify: [NotifyEvent];
+  /** A refused edit, reaction or delete: the words to show. */
+  chatNotice: [ChatNotice];
   /** The page of this window's link; `null`: the link is over (done or cancelled). */
   loginView: [LoginView | null];
   closed: [string];
@@ -101,8 +111,39 @@ export class Client extends EventEmitter<ClientEvents> {
     return this.conn.request<{ more: boolean }>(Methods.chatOlder, { chat });
   }
 
-  send(chat: number, text: string): Promise<SendResult> {
-    return this.conn.request<SendResult>(Methods.chatSend, { chat, text });
+  /** The composer takes Markdown: it is always sent as Markdown. */
+  send(chat: number, text: string, replyTo?: number | null): Promise<SendResult> {
+    const params: SendParams = { chat, text, replyTo: replyTo ?? null, markdown: true };
+    return this.conn.request<SendResult>(Methods.chatSend, params);
+  }
+
+  /** Adds our reaction, or takes it back (`remove`). */
+  react(chat: number, message: number, emoji: string, remove: boolean): Promise<unknown> {
+    const params: ReactParams = { chat, message, emoji, remove };
+    return this.conn.request(Methods.messageReact, params);
+  }
+
+  /** Replaces a message's text (Markdown, as `editTarget` gave it, with the offer it gave). */
+  edit(chat: number, message: number, text: string, offer: number | null = null): Promise<unknown> {
+    const params: EditParams = { chat, message, text, markdown: true, offer };
+    return this.conn.request(Methods.messageEdit, params);
+  }
+
+  /** Deletes a message: for everyone, or on this account only (taken back when `takeBack`). */
+  deleteMessage(chat: number, message: number, forEveryone: boolean): Promise<unknown> {
+    const params: DeleteParams = { chat, message, forEveryone };
+    return this.conn.request(Methods.messageDelete, params);
+  }
+
+  markUnread(chat: number, marked: boolean): Promise<unknown> {
+    const params: MarkUnreadParams = { chat, marked };
+    return this.conn.request(Methods.chatMarkUnread, params);
+  }
+
+  /** The text to edit: of `message`, or (null) of our newest message that may be edited. */
+  editTarget(chat: number, message: number | null): Promise<EditTarget> {
+    const params: EditTargetParams = { chat, message };
+    return this.conn.request<EditTarget>(Methods.chatEditTarget, params);
   }
 
   markRead(chat: number): Promise<{ marked: boolean }> {
@@ -183,6 +224,9 @@ export class Client extends EventEmitter<ClientEvents> {
         break;
       case Methods.notify:
         this.emit("notify", params as NotifyEvent);
+        break;
+      case Methods.chatNotice:
+        this.emit("chatNotice", params as ChatNotice);
         break;
       case Methods.loginView:
         this.emit("loginView", (params as LoginViewEvent).view);

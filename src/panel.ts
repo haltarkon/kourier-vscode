@@ -8,14 +8,23 @@ import * as vscode from "vscode";
 import type { Avatars } from "./avatars";
 import type { Client } from "./client";
 import { applyOps } from "./diff";
+import type { Highlighter } from "./highlight";
+import { deleteChoices, deleteQuestion, messageText, reactionPicks } from "./messages";
 import { RpcError } from "./rpc";
 import type { ChatTree } from "./tree";
-import type { ChatDiff, ChatHeader, MessageRow, Paging } from "./wire";
+import { ErrorCode, type ChatDiff, type ChatHeader, type MessageActions, type MessageRow, type Paging } from "./wire";
 
 /** What the webview may ask (`media/chat.js` sends these). */
 type FromWebview =
   | { type: "ready" }
-  | { type: "send"; text: string }
+  | { type: "send"; text: string; replyTo: number | null }
+  | { type: "editSend"; message: number; text: string; offer: number | null; hiddenLost?: boolean }
+  | { type: "edit"; message: number | null }
+  | { type: "react"; message: number; emoji: string; remove: boolean }
+  | { type: "selection"; message: number | null }
+  | { type: "copyMessage"; message: number }
+  | { type: "deleteAsk"; message: number }
+  | { type: "openUntitled"; code: string; lang: string }
   | { type: "older" }
   | { type: "copy"; text: string }
   | { type: "insert"; text: string }
@@ -50,8 +59,11 @@ export interface PanelHost {
   extensionUri: vscode.Uri;
   /** The text editor that had the focus last (a webview takes it away). */
   lastEditor(): vscode.TextEditor | undefined;
-  /** A panel's view state changed (focus report, read marks). */
+  /** A panel's view state changed (focus report, read marks, context keys). */
   viewStateChanged(): void;
+  /** The selected message of a panel changed (context keys). */
+  contextsChanged(): void;
+  highlighter: Highlighter;
   log(line: string): void;
 }
 
@@ -78,6 +90,8 @@ export class ChatPanel {
   private queued: unknown[] = [];
   private loadingOlder = false;
   private disposed = false;
+  /** The message the page has selected (the page tells; its actions come from our rows). */
+  selected: number | null = null;
 
   constructor(
     readonly chat: number,
@@ -99,11 +113,15 @@ export class ChatPanel {
     this.panel.webview.onDidReceiveMessage((m: FromWebview) => this.onMessage(m));
     this.panel.onDidChangeViewState(() => {
       // A hidden webview is gone; shown again, its page loads anew and says `ready`.
-      if (!this.panel.visible) this.ready = false;
+      if (!this.panel.visible) {
+        this.ready = false;
+        this.setSelected(null);
+      }
       host.viewStateChanged();
     });
     this.panel.onDidDispose(() => {
       this.disposed = true;
+      this.selected = null;
       host.client()?.close(chat);
       onDispose();
       host.viewStateChanged();
@@ -166,7 +184,161 @@ export class ChatPanel {
     if (!this.loaded) return;
     applyOps(this.rows, d.ops);
     this.paging = d.paging;
-    if (this.ready) this.panel.webview.postMessage({ type: "ops", ops: d.ops, paging: d.paging });
+    if (this.ready) {
+      this.panel.webview.postMessage({ type: "ops", ops: d.ops, paging: d.paging });
+      this.highlight(d.ops.flatMap((o) => (o.op === "insert" ? o.rows : o.op === "change" ? [o.row] : o.op === "reset" ? o.rows : [])));
+    }
+    this.checkSelection();
+  }
+
+  get chatId(): number {
+    return this.chat;
+  }
+
+  /** The row of a message id. */
+  rowOf(message: number | null): MessageRow | undefined {
+    return message === null ? undefined : this.rows.find((r) => r.message === message);
+  }
+
+  get selectedRow(): MessageRow | undefined {
+    return this.rowOf(this.selected);
+  }
+
+  private setSelected(m: number | null): void {
+    if (this.selected === m) return;
+    this.selected = m;
+    this.host.contextsChanged();
+  }
+
+  /** A selected message that went away (deleted rows are replaced) leaves no selection. */
+  private checkSelection(): void {
+    if (this.selected !== null && !this.rowOf(this.selected)) this.setSelected(null);
+  }
+
+  /** Code blocks of `rows` go to the highlighter; the tokens come back as `tokens` messages. */
+  private highlight(rows: MessageRow[]): void {
+    const hl = this.host.highlighter;
+    for (const r of rows) {
+      r.blocks.forEach((b, i) => {
+        if (b.type !== "code") return;
+        const lang = hl.languageId(b.lang) ?? b.lang;
+        hl.highlight(b.code, lang).then(
+          (lines) => {
+            if (lines && !this.disposed && this.ready) {
+              this.panel.webview.postMessage({ type: "tokens", key: r.key, block: i, code: b.code, lines });
+            }
+          },
+          () => undefined,
+        );
+      });
+    }
+  }
+
+  /** The theme or the grammars changed: the open page draws every code block anew. */
+  rehighlight(): void {
+    if (!this.ready || this.disposed) return;
+    this.panel.webview.postMessage({ type: "clearTokens" });
+    this.highlight(this.rows);
+  }
+
+  // ---- message actions (menu, chords, keys): `message` null = the selected one ----
+
+  private target(message?: number | null): { row: MessageRow; id: number } | undefined {
+    const id = message ?? this.selected;
+    const row = this.rowOf(id ?? null);
+    if (!row || id === null || id === undefined) {
+      vscode.window.showInformationMessage("Select a message first.");
+      return undefined;
+    }
+    return { row, id };
+  }
+
+  private allowed(row: MessageRow, flag: keyof MessageActions, what: string): boolean {
+    if (row.actions[flag]) return true;
+    vscode.window.showInformationMessage(`This message cannot be ${what}.`);
+    return false;
+  }
+
+  focusComposer(): void {
+    this.panel.reveal(undefined, false);
+    this.post({ type: "focusComposer" });
+  }
+
+  replyTo(message?: number | null): void {
+    const t = this.target(message);
+    if (!t || !this.allowed(t.row, "reply", "replied to")) return;
+    this.post({ type: "reply", message: t.id });
+  }
+
+  async editMessage(message: number | null | undefined, last = false): Promise<void> {
+    const client = this.host.client();
+    if (!client) return;
+    let id: number | null = null;
+    if (!last) {
+      const t = this.target(message);
+      if (!t || !this.allowed(t.row, "edit", "edited")) return;
+      id = t.id;
+    }
+    try {
+      const r = await client.editTarget(this.chat, id);
+      this.post({ type: "editing", message: r.message, text: r.text, offer: r.offer, hiddenLost: r.hiddenLost === true });
+    } catch (e) {
+      // Up in an empty composer with nothing of ours to edit: a quiet word, not a pop-up.
+      if (last && e instanceof RpcError && e.code === ErrorCode.notFound) {
+        vscode.window.setStatusBarMessage("No message of yours to edit", 3000);
+        return;
+      }
+      this.fail(e);
+    }
+  }
+
+  async react(message?: number | null): Promise<void> {
+    const t = this.target(message);
+    if (!t || !this.allowed(t.row, "react", "reacted to")) return;
+    const picks = reactionPicks(t.row);
+    const pick = await vscode.window.showQuickPick(
+      picks.map((p) => ({ label: p.label, pick: p, description: p.label === p.emoji && p.remove ? "Remove" : undefined })),
+      { title: "React to Message", placeHolder: "Choose an emoji" },
+    );
+    if (pick) await this.doReact(t.id, pick.pick.emoji, pick.pick.remove);
+  }
+
+  async doReact(message: number, emoji: string, remove: boolean): Promise<void> {
+    try {
+      await this.host.client()?.react(this.chat, message, emoji, remove);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  async copyText(message?: number | null): Promise<void> {
+    const t = this.target(message);
+    if (!t || !this.allowed(t.row, "copy", "copied")) return;
+    await vscode.env.clipboard.writeText(messageText(t.row));
+    vscode.window.setStatusBarMessage("Copied", 2000);
+  }
+
+  async deleteMessage(message?: number | null): Promise<void> {
+    const t = this.target(message);
+    if (!t) return;
+    const choices = deleteChoices(t.row.actions, t.row.receipt === "failed");
+    if (!choices.length) {
+      vscode.window.showInformationMessage("This message cannot be deleted.");
+      return;
+    }
+    const q = deleteQuestion(t.row.actions);
+    const pick = await vscode.window.showWarningMessage(q.title, { modal: true, detail: q.detail }, ...choices.map((c) => c.label));
+    const choice = choices.find((c) => c.label === pick);
+    if (!choice) return;
+    try {
+      await this.host.client()?.deleteMessage(this.chat, t.id, choice.forEveryone);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  private fail(e: unknown): void {
+    vscode.window.showWarningMessage(e instanceof Error ? e.message : String(e));
   }
 
   onHeader(h: ChatHeader | null): void {
@@ -189,7 +361,10 @@ export class ChatPanel {
   private sendState(): void {
     if (!this.ready || this.disposed) return;
     const w = this.panel.webview;
-    if (this.loaded) w.postMessage({ type: "init", header: this.header, rows: this.rows, paging: this.paging });
+    if (this.loaded) {
+      w.postMessage({ type: "init", chat: this.chat, header: this.header, rows: this.rows, paging: this.paging });
+      this.highlight(this.rows);
+    }
     if (this.closedReason !== undefined) w.postMessage({ type: "closed", reason: this.closedReason });
   }
 
@@ -214,6 +389,7 @@ export class ChatPanel {
     switch (m.type) {
       case "ready":
         this.ready = true;
+        this.setSelected(null);
         this.sendState();
         for (const q of this.queued) this.panel.webview.postMessage(q);
         this.queued = [];
@@ -221,7 +397,7 @@ export class ChatPanel {
       case "send": {
         if (!client) return;
         try {
-          await client.send(this.chat, m.text);
+          await client.send(this.chat, m.text, m.replyTo);
           this.post({ type: "sent" });
         } catch (e) {
           const why = e instanceof RpcError ? e.message : `not sent: ${(e as Error).message}`;
@@ -229,6 +405,43 @@ export class ChatPanel {
         }
         break;
       }
+      case "editSend": {
+        if (!client) return;
+        try {
+          await client.edit(this.chat, m.message, m.text, m.offer ?? null);
+          this.post({ type: "sent" });
+        } catch (e) {
+          const why = e instanceof RpcError ? e.message : `not saved: ${(e as Error).message}`;
+          // The page may have been dropped meanwhile: the edit comes back as an edit.
+          this.post({
+            type: "sendFailed",
+            reason: why,
+            text: m.text,
+            message: m.message,
+            offer: m.offer ?? null,
+            hiddenLost: m.hiddenLost === true,
+          });
+        }
+        break;
+      }
+      case "edit":
+        await this.editMessage(m.message, m.message === null);
+        break;
+      case "react":
+        await this.doReact(m.message, m.emoji, m.remove);
+        break;
+      case "selection":
+        this.setSelected(m.message);
+        break;
+      case "copyMessage":
+        await this.copyText(m.message);
+        break;
+      case "deleteAsk":
+        await this.deleteMessage(m.message);
+        break;
+      case "openUntitled":
+        await this.openUntitled(m.code, m.lang);
+        break;
       case "older":
         if (!client || this.loadingOlder) return;
         this.loadingOlder = true;
@@ -265,7 +478,14 @@ export class ChatPanel {
     }
   }
 
-  private async insertAtCursor(text: string): Promise<void> {
+  /** Open as Untitled File: the code in an untitled editor beside the chat, in its language. */
+  async openUntitled(code: string, lang: string): Promise<void> {
+    const language = this.host.highlighter.languageId(lang) ?? "plaintext";
+    const doc = await vscode.workspace.openTextDocument({ content: code, language });
+    await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false });
+  }
+
+  async insertAtCursor(text: string): Promise<void> {
     let ed = vscode.window.activeTextEditor;
     const last = this.host.lastEditor();
     if (!ed && last) {
@@ -310,11 +530,14 @@ export class ChatPanel {
 <main id="log" role="log" aria-live="polite" tabindex="0"></main>
 <footer id="comp">
   <div id="why" hidden></div>
+  <div id="mode" hidden><span id="mode-label"></span><button id="mode-close" type="button" title="Cancel (Escape)" aria-label="Cancel">\u00d7</button></div>
+  <div id="mode-note" hidden></div>
   <div id="row">
     <textarea id="text" rows="1" aria-label="Message" placeholder="Message"></textarea>
     <button id="send" type="button" title="Send (Enter)">Send</button>
   </div>
 </footer>
+<script nonce="${nonce}" src="${media("logic.js")}"></script>
 <script nonce="${nonce}" src="${media("chat.js")}"></script>
 </body>
 </html>`;

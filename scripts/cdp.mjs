@@ -89,9 +89,11 @@ async function chatTabs(expr) {
   const all = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const out = [];
   for (const t of webviewTargets(all)) {
-    const c = await open(t);
+    // A hidden tab's frame can stay silent: skip it after a few seconds.
+    const c = await Promise.race([open(t), sleep(4000).then(() => null)]).catch(() => null);
+    if (!c) continue;
     try {
-      const r = await c.evaluate(IN_DOC(expr));
+      const r = await Promise.race([c.evaluate(IN_DOC(expr)), sleep(4000).then(() => { throw new Error("no answer"); })]);
       if (r && !r.skip) out.push({ ...r, url: t.url });
     } catch (e) {
       out.push({ error: String(e), url: t.url });

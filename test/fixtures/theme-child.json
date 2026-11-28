@@ -1,0 +1,6 @@
+{
+  "name": "Child",
+  "include": "./theme-base.json",
+  "colors": { "editor.foreground": "#eeeeee" },
+  "tokenColors": "./theme-child-tokens.json"
+}

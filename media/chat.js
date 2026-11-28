@@ -13,6 +13,11 @@
   const text = /** @type {HTMLTextAreaElement} */ (document.getElementById("text"));
   const sendButton = /** @type {HTMLButtonElement} */ (document.getElementById("send"));
   const why = /** @type {HTMLElement} */ (document.getElementById("why"));
+  const modeBar = /** @type {HTMLElement} */ (document.getElementById("mode"));
+  const modeLabel = /** @type {HTMLElement} */ (document.getElementById("mode-label"));
+  const modeClose = /** @type {HTMLElement} */ (document.getElementById("mode-close"));
+  const modeNote = /** @type {HTMLElement} */ (document.getElementById("mode-note"));
+  const L = /** @type {any} */ (globalThis).KourierLogic;
 
   /** @type {any[]} */
   let rows = [];
@@ -21,6 +26,12 @@
   let sending = false;
   let cannotSend = "";
   let closed = "";
+  let chatId = 0;
+  /** The selected message's row key ("" = none). */
+  let selectedKey = "";
+  let comp = L.composer();
+  /** @type {Map<string, {code: string, lines: any[]}>} row key + block index → highlighted tokens */
+  const tokenCache = new Map();
   /** @type {Map<string, string>} avatar key → data URL */
   const avatarUrls = new Map();
   /** @type {Map<string, HTMLElement[]>} avatar key → nodes waiting for it */
@@ -127,11 +138,46 @@
     const insert = el("button", undefined, "Insert at Cursor");
     insert.title = "Insert the code at the cursor of the last editor";
     insert.addEventListener("click", () => vs.postMessage({ type: "insert", text: b.code }));
-    bar.append(copy, insert);
+    const open = el("button", undefined, "Open as Untitled File");
+    open.title = "Open the code in a new untitled editor beside this one";
+    open.addEventListener("click", () => vs.postMessage({ type: "openUntitled", code: b.code, lang: b.lang || "" }));
+    bar.append(copy, insert, open);
     const pre = el("pre");
     pre.appendChild(el("code", undefined, b.code));
     box.append(bar, pre);
+    box.dataset.vscodeContext = JSON.stringify(L.codeContext(chatId, b));
     return box;
+  }
+
+  /** Draws highlighted tokens into a code block: colours and styles through CSSOM, text only. */
+  function paintTokens(/** @type {HTMLElement} */ box, /** @type {any[][]} */ lines) {
+    const code = box.querySelector("pre code");
+    if (!code) return;
+    const frag = document.createDocumentFragment();
+    lines.forEach((line, i) => {
+      if (i) frag.appendChild(document.createTextNode("\n"));
+      for (const t of line) {
+        const sp = document.createElement("span");
+        sp.textContent = t.text;
+        if (t.color) sp.style.color = t.color;
+        if (t.bold) sp.style.fontWeight = "bold";
+        if (t.italic) sp.style.fontStyle = "italic";
+        const deco = [t.underline ? "underline" : "", t.strike ? "line-through" : ""].filter(Boolean).join(" ");
+        if (deco) sp.style.textDecoration = deco;
+        frag.appendChild(sp);
+      }
+    });
+    code.textContent = "";
+    code.appendChild(frag);
+    box.classList.add("highlighted");
+  }
+
+  /** @param {string} key @param {number} index */
+  function codeBox(key, index) {
+    for (const n of Array.from(log.children)) {
+      if (/** @type {HTMLElement} */ (n).dataset.key === key) return n.querySelector('.code[data-block="' + index + '"]');
+    }
+    return null;
   }
 
   function block(/** @type {any} */ b) {
@@ -189,14 +235,37 @@
     } else {
       m.appendChild(el("span", "side", r.timeLabel));
     }
-    for (const b of r.blocks) m.appendChild(block(b));
+    m.dataset.key = r.key;
+    const isMsg = L.isMessage(r);
+    r.blocks.forEach((/** @type {any} */ b, /** @type {number} */ i) => {
+      const n = block(b);
+      if (b.type === "code") {
+        n.dataset.block = String(i);
+        const have = tokenCache.get(r.key + "#" + i);
+        if (have && have.code === b.code) paintTokens(n, have.lines);
+      }
+      m.appendChild(n);
+    });
     if (r.reactions && r.reactions.length) {
       const box = el("div", "reactions");
       for (const x of r.reactions) {
-        const chip = el("span", "reaction" + (x.mine ? " mine" : ""), x.count > 1 ? `${x.emoji} ${x.count}` : x.emoji);
+        const label = x.count > 1 ? `${x.emoji} ${x.count}` : x.emoji;
+        const can = !!(r.actions && r.actions.react);
+        const chip = el(can ? "button" : "span", "reaction" + (x.mine ? " mine" : ""), label);
+        chip.dataset.emoji = x.emoji;
+        chip.dataset.mine = x.mine ? "1" : "";
+        if (can) {
+          chip.title = x.mine ? "Remove your reaction" : "React with " + x.emoji;
+          chip.setAttribute("aria-pressed", x.mine ? "true" : "false");
+        }
         box.appendChild(chip);
       }
       m.appendChild(box);
+    }
+    if (isMsg) {
+      m.dataset.vscodeContext = JSON.stringify(L.menuContext(chatId, r));
+      m.setAttribute("aria-selected", r.key === selectedKey ? "true" : "false");
+      if (r.key === selectedKey) m.classList.add("selected");
     }
     const meta = [];
     if (r.edited) meta.push(el("span", undefined, "edited"));
@@ -225,11 +294,38 @@
     return log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   }
 
+  /** Index of the selected row, -1 for none. */
+  function selectedIndex() {
+    return selectedKey ? rows.findIndex((r) => r.key === selectedKey) : -1;
+  }
+
+  /** Selects the row at `i` (-1: clears), tells the extension, keeps it in view. */
+  function select(/** @type {number} */ i, /** @type {boolean} */ scroll) {
+    const old = selectedIndex();
+    const key = i >= 0 && rows[i] ? rows[i].key : "";
+    if (old >= 0 && log.children[old]) {
+      log.children[old].classList.remove("selected");
+      log.children[old].setAttribute("aria-selected", "false");
+    }
+    selectedKey = key;
+    if (key) {
+      const node = log.children[i];
+      node.classList.add("selected");
+      node.setAttribute("aria-selected", "true");
+      if (scroll) node.scrollIntoView({ block: "nearest" });
+    }
+    vs.postMessage({ type: "selection", message: key ? rows[i].message : null });
+  }
+
   function reset(/** @type {any[]} */ list) {
+    const had = selectedKey;
     rows = list.slice();
+    // a selection survives a reset when its row is still there; else the host hears it is gone
+    selectedKey = had && rows.some((r) => r.key === had) ? had : "";
     log.textContent = "";
     for (const r of rows) log.appendChild(renderRow(r));
     log.scrollTop = log.scrollHeight;
+    if (had && !selectedKey) vs.postMessage({ type: "selection", message: null });
   }
 
   function applyOps(/** @type {any[]} */ ops) {
@@ -275,6 +371,7 @@
           break;
       }
     }
+    if (selectedKey && selectedIndex() < 0) select(-1, false);
     if (stick) log.scrollTop = log.scrollHeight;
     else if (grewAbove) log.scrollTop = log.scrollHeight - fromBottom;
     maybeOlder();
@@ -313,7 +410,7 @@
 
   /** The draft survives the tab being hidden (its page is dropped then). */
   function keepDraft() {
-    vs.setState({ draft: text.value });
+    vs.setState(L.stateToKeep(comp, text.value));
   }
 
   function grow() {
@@ -323,20 +420,82 @@
 
   function send() {
     const t = text.value;
-    if (!t.trim() || sending || closed || cannotSend) return;
+    if (sending || closed || cannotSend) return;
+    const action = L.submit(comp, t);
+    if (!action) return;
     sending = true;
     text.value = "";
-    keepDraft();
+    if (!comp.edit) keepDraft();
     grow();
     composerState();
-    vs.postMessage({ type: "send", text: t });
+    vs.postMessage(action);
+  }
+
+  function renderMode() {
+    const m = comp.edit ? "Editing message" : comp.reply ? `Replying to ${comp.reply.author}: ${comp.reply.snippet}` : "";
+    modeBar.hidden = !m;
+    modeBar.className = comp.edit ? "edit" : "reply";
+    modeLabel.textContent = m;
+    const note = L.editNote(comp);
+    modeNote.hidden = !note;
+    modeNote.textContent = note;
+  }
+
+  function setComposerText(/** @type {string} */ t) {
+    text.value = t;
+    keepDraft();
+    grow();
+  }
+
+  /** Leaves the reply or edit mode (Escape, the close button); true when there was one. */
+  function cancelMode() {
+    const r = L.cancel(comp);
+    if (!r.handled) return false;
+    comp = r.state;
+    if (r.text !== null) setComposerText(r.text);
+    else keepDraft();
+    renderMode();
+    text.focus();
+    return true;
+  }
+
+  function startReply(/** @type {number} */ message) {
+    const row = rows.find((r) => r.message === message);
+    if (!row || !row.actions || !row.actions.reply) return;
+    comp = L.startReply(comp, row);
+    keepDraft();
+    renderMode();
+    text.focus();
+  }
+
+  function messageAt(/** @type {number} */ i) {
+    return i >= 0 && rows[i] && L.isMessage(rows[i]) ? rows[i] : null;
+  }
+
+  function focusTimeline() {
+    log.focus();
   }
 
   sendButton.addEventListener("click", send);
+  modeClose.addEventListener("click", () => cancelMode());
   text.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       send();
+    } else if (e.key === "Escape" && cancelMode()) {
+      e.preventDefault();
+    } else if (e.key === "ArrowUp" && e.altKey && !e.ctrlKey && !e.shiftKey) {
+      // Alt+Up: the newest message is selected and the timeline has the focus.
+      e.preventDefault();
+      const i = L.move(rows, -1, "up");
+      if (i >= 0) {
+        select(i, true);
+        focusTimeline();
+      }
+    } else if (e.key === "ArrowUp" && !e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && !text.value && !comp.edit && !e.isComposing) {
+      // Up in an empty composer: edit the last message (Slack-style).
+      e.preventDefault();
+      vs.postMessage({ type: "edit", message: null });
     }
   });
   text.addEventListener("input", () => {
@@ -346,6 +505,20 @@
   log.addEventListener("scroll", maybeOlder);
   log.addEventListener("click", (e) => {
     const t = /** @type {HTMLElement} */ (e.target);
+    const chip = /** @type {HTMLElement|null} */ (t.closest("button.reaction"));
+    const msgNode = /** @type {HTMLElement|null} */ (t.closest(".msg"));
+    if (msgNode && !t.closest("a, button")) {
+      const i = Array.prototype.indexOf.call(log.children, msgNode);
+      if (messageAt(i) && !(window.getSelection() && String(window.getSelection()).length)) select(i, false);
+    }
+    if (chip && msgNode) {
+      const i = Array.prototype.indexOf.call(log.children, msgNode);
+      const r = messageAt(i);
+      if (r && r.actions && r.actions.react) {
+        vs.postMessage({ type: "react", message: r.message, emoji: chip.dataset.emoji, remove: chip.dataset.mine === "1" });
+      }
+      return;
+    }
     const sp = t.closest(".spoiler");
     if (sp && !sp.classList.contains("shown")) {
       sp.classList.add("shown");
@@ -358,8 +531,53 @@
       vs.postMessage({ type: "link", url: a.dataset.href });
     }
   });
+  // A right click selects the message too, then the host's menu opens (data-vscode-context).
+  log.addEventListener("contextmenu", (e) => {
+    const msgNode = /** @type {HTMLElement} */ (e.target).closest(".msg");
+    if (!msgNode) return;
+    const i = Array.prototype.indexOf.call(log.children, msgNode);
+    if (messageAt(i)) select(i, false);
+  });
   log.addEventListener("keydown", (e) => {
     const t = /** @type {HTMLElement} */ (e.target);
+    if (t === log && !e.altKey && !e.metaKey) {
+      const dirs = /** @type {Record<string,string>} */ ({ ArrowUp: "up", ArrowDown: "down", Home: "home", End: "end" });
+      const sel = selectedIndex();
+      const row = messageAt(sel);
+      if (dirs[e.key] && !e.ctrlKey && !e.shiftKey) {
+        e.preventDefault();
+        const i = L.move(rows, sel, dirs[e.key]);
+        if (i >= 0) select(i, true);
+        return;
+      }
+      if (e.key === "Escape" && selectedKey) {
+        e.preventDefault();
+        select(-1, false);
+        return;
+      }
+      if (row && !e.ctrlKey && !e.shiftKey) {
+        if (e.key === "r" || e.key === "R") {
+          e.preventDefault();
+          startReply(row.message);
+          return;
+        }
+        if ((e.key === "e" || e.key === "E") && row.actions && row.actions.edit) {
+          e.preventDefault();
+          vs.postMessage({ type: "edit", message: row.message });
+          return;
+        }
+        if (e.key === "Delete") {
+          e.preventDefault();
+          vs.postMessage({ type: "deleteAsk", message: row.message });
+          return;
+        }
+      }
+      if (row && e.ctrlKey && !e.shiftKey && (e.key === "c" || e.key === "C") && !String(window.getSelection() || "")) {
+        e.preventDefault();
+        vs.postMessage({ type: "copyMessage", message: row.message });
+        return;
+      }
+    }
     if (e.key !== "Enter" && e.key !== " ") return;
     if (t.matches("a[data-href]")) {
       e.preventDefault();
@@ -375,6 +593,8 @@
     switch (m.type) {
       case "init":
         closed = "";
+        chatId = m.chat;
+        tokenCache.clear();
         paging = m.paging;
         olderAsked = false;
         setHeader(m.header);
@@ -396,16 +616,56 @@
         avatarWaiting.delete(m.key);
         break;
       }
-      case "sent":
+      case "sent": {
         sending = false;
+        const f = L.finish(comp);
+        comp = f.state;
+        if (f.text !== null) setComposerText(f.text);
+        else keepDraft();
+        renderMode();
         composerState();
+        break;
+      }
+      case "reply":
+        startReply(m.message);
+        break;
+      case "editing":
+        comp = L.startEdit(comp, text.value, m.message, m.offer, m.hiddenLost);
+        setComposerText(m.text);
+        // keepDraft inside setComposerText has stored the hidden draft already
+        renderMode();
+        text.focus();
+        break;
+      case "focusComposer":
+        if (!text.disabled) text.focus();
+        break;
+      case "tokens": {
+        tokenCache.set(m.key + "#" + m.block, { code: m.code, lines: m.lines });
+        const box = codeBox(m.key, m.block);
+        const row = rows.find((r) => r.key === m.key);
+        const b = row && row.blocks[m.block];
+        if (box && b && b.type === "code" && b.code === m.code) paintTokens(/** @type {HTMLElement} */ (box), m.lines);
+        break;
+      }
+      case "clearTokens":
+        tokenCache.clear();
+        for (const r of rows) {
+          r.blocks.forEach((/** @type {any} */ b, /** @type {number} */ i) => {
+            const box = b.type === "code" && codeBox(r.key, i);
+            if (!box) return;
+            const code = box.querySelector("pre code");
+            if (code) code.textContent = b.code;
+            box.classList.remove("highlighted");
+          });
+        }
         break;
       case "sendFailed":
         sending = false;
-        if (!text.value) {
-          text.value = m.text;
-          keepDraft();
-          grow();
+        {
+          const r = L.failed(comp, text.value, m);
+          comp = r.state;
+          if (r.text !== null) setComposerText(r.text);
+          renderMode();
         }
         composerState();
         why.hidden = false;
@@ -420,9 +680,12 @@
   });
 
   const saved = vs.getState();
-  if (saved && typeof saved.draft === "string") {
-    text.value = saved.draft;
+  {
+    const r = L.restore(saved);
+    comp = r.state;
+    text.value = r.text;
     grow();
+    renderMode();
   }
   vs.postMessage({ type: "ready" });
 })();

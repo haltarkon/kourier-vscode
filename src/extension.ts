@@ -10,12 +10,22 @@ import { Client } from "./client";
 import { connectOrStart, defaultSocket } from "./engine";
 import { LinkPanel } from "./link";
 import { pickNetwork } from "./linkflow";
+import { createHighlighter, type Highlighter } from "./highlight";
 import { ChatPanel, type PanelHost } from "./panel";
+import { Quick } from "./quick";
 import { Connection } from "./rpc";
 import { ChatTree } from "./tree";
 import type { NotifyEvent } from "./wire";
 
 let state: Kourier | undefined;
+
+/** The context a webview menu hands its command (`data-vscode-context` plus the webview's id). */
+interface MenuCtx {
+  chat?: number;
+  message?: number;
+  code?: string;
+  lang?: string;
+}
 
 export function activate(context: vscode.ExtensionContext): void {
   state = new Kourier(context);
@@ -33,6 +43,8 @@ class Kourier implements vscode.Disposable, PanelHost {
   readonly avatars: Avatars;
   readonly tree: ChatTree;
   readonly extensionUri: vscode.Uri;
+  readonly highlighter: Highlighter;
+  private readonly quick: Quick;
   private readonly view: vscode.TreeView<unknown>;
   private current?: Client;
   private connecting?: Promise<void>;
@@ -43,6 +55,11 @@ class Kourier implements vscode.Disposable, PanelHost {
   private disposed = false;
   /** Chats a read mark was asked for and not answered yet. */
   private marking = new Set<number>();
+  /**
+   * Chats the person marked unread while their tab was in front: they stay unread until the tab
+   * goes to the back (else the next list event would read them at once, as "in front" means read).
+   */
+  private holdUnread = new Set<number>();
 
   constructor(context: vscode.ExtensionContext) {
     this.extensionUri = context.extensionUri;
@@ -55,7 +72,52 @@ class Kourier implements vscode.Disposable, PanelHost {
     this.tree.view = view;
     this.view = view as vscode.TreeView<unknown>;
     this.editor = vscode.window.activeTextEditor;
+    this.highlighter = createHighlighter((l) => this.log(l));
+    this.quick = new Quick({
+      client: () => this.client(),
+      openChat: (id) => this.openChat(id),
+      activeChat: () => this.activePanel()?.chatId,
+      icon: (row) => this.tree.icon(row),
+    });
+    const cmd = (id: string, fn: (...a: any[]) => unknown) => vscode.commands.registerCommand(id, fn);
     this.subs.push(
+      this.quick,
+      this.highlighter,
+      this.highlighter.onDidChange(() => {
+        for (const p of this.panels.values()) p.rehighlight();
+      }),
+      cmd("kourier.goToChat", () => this.quick.goToChat()),
+      cmd("kourier.nextUnread", () => this.quick.cycle(1)),
+      cmd("kourier.previousUnread", () => this.quick.cycle(-1)),
+      cmd("kourier.quickReply", () => this.quick.quickReply()),
+      cmd("kourier.focusComposer", () => this.activePanel()?.focusComposer()),
+      cmd("kourier.markRead", () => this.markChat(false)),
+      cmd("kourier.markUnread", () => this.markChat(true)),
+      cmd("kourier.editLast", () => this.activePanel()?.editMessage(undefined, true)),
+      // The selected message (chords and keys), or the message of a right-click menu's context.
+      cmd("kourier.replyToMessage", (ctx?: MenuCtx) => this.panelOf(ctx)?.replyTo(ctx?.message)),
+      cmd("kourier.reactToMessage", (ctx?: MenuCtx) => this.panelOf(ctx)?.react(ctx?.message)),
+      cmd("kourier.deleteMessage", (ctx?: MenuCtx) => this.panelOf(ctx)?.deleteMessage(ctx?.message)),
+      cmd("kourier.copyMessageText", (ctx?: MenuCtx) => this.panelOf(ctx)?.copyText(ctx?.message)),
+      cmd("kourier.editMessage", (ctx?: MenuCtx) => this.panelOf(ctx)?.editMessage(ctx?.message)),
+      cmd("kourier.copyCode", async (ctx?: MenuCtx) => {
+        if (typeof ctx?.code !== "string") return;
+        await vscode.env.clipboard.writeText(ctx.code);
+        vscode.window.setStatusBarMessage("Copied", 2000);
+      }),
+      cmd("kourier.insertCode", (ctx?: MenuCtx) =>
+        typeof ctx?.code === "string" ? this.panelOf(ctx)?.insertAtCursor(ctx.code) : undefined,
+      ),
+      cmd("kourier.openCodeAsFile", (ctx?: MenuCtx) =>
+        typeof ctx?.code === "string" ? this.panelOf(ctx)?.openUntitled(ctx.code, ctx.lang ?? "") : undefined,
+      ),
+      // The right-click menu's entries use the Qt app's words as their titles, so they are
+      // commands of their own (hidden from the palette), doing what the palette ones do.
+      cmd("kourier.menu.takeBack", (ctx?: MenuCtx) => vscode.commands.executeCommand("kourier.deleteMessage", ctx)),
+      cmd("kourier.menu.discard", (ctx?: MenuCtx) => vscode.commands.executeCommand("kourier.deleteMessage", ctx)),
+      ...(["replyToMessage", "reactToMessage", "deleteMessage", "copyMessageText", "editMessage"] as const).map((n) =>
+        cmd(`kourier.menu.${n}`, (ctx?: MenuCtx) => vscode.commands.executeCommand(`kourier.${n}`, ctx)),
+      ),
       this.out,
       view,
       vscode.window.registerFileDecorationProvider(this.tree),
@@ -80,6 +142,56 @@ class Kourier implements vscode.Disposable, PanelHost {
       }),
     );
     this.setState("connecting");
+    this.setContexts();
+  }
+
+  /** The chat tab in front, if one is. */
+  private activePanel(): ChatPanel | undefined {
+    for (const p of this.panels.values()) if (p.active) return p;
+    return undefined;
+  }
+
+  /** The tab a command acts on: the one a menu's context names, else the one in front. */
+  private panelOf(ctx?: MenuCtx): ChatPanel | undefined {
+    if (ctx && typeof ctx.chat === "number") return this.panels.get(ctx.chat) ?? this.activePanel();
+    const p = this.activePanel();
+    if (!p) void vscode.window.showInformationMessage("Open a chat first.");
+    return p;
+  }
+
+  private async markChat(unread: boolean): Promise<void> {
+    const p = this.activePanel();
+    const c = this.client();
+    if (!p || !c) {
+      void vscode.window.showInformationMessage("Open a chat first.");
+      return;
+    }
+    const row = c.chat(p.chatId);
+    try {
+      // Mark Unread toggles: a chat already marked unread loses the mark.
+      if (unread) {
+        const marked = !row?.markedUnread;
+        if (marked) this.holdUnread.add(p.chatId);
+        else this.holdUnread.delete(p.chatId);
+        await c.markUnread(p.chatId, marked);
+      } else {
+        this.holdUnread.delete(p.chatId);
+        await c.markRead(p.chatId);
+      }
+    } catch (e) {
+      void vscode.window.showWarningMessage((e as Error).message);
+    }
+  }
+
+  /** `kourier.chatFocused`: a chat tab is in front; `kourier.messageSelected`: it has a selection. */
+  private setContexts(): void {
+    const p = this.activePanel();
+    void vscode.commands.executeCommand("setContext", "kourier.chatFocused", !!p);
+    void vscode.commands.executeCommand("setContext", "kourier.messageSelected", !!p?.selectedRow);
+  }
+
+  contextsChanged(): void {
+    this.setContexts();
   }
 
   client(): Client | undefined {
@@ -137,6 +249,7 @@ class Kourier implements vscode.Disposable, PanelHost {
       `hello: engine ${client.hello?.engine ?? "?"}${fixture}, ${client.accounts.length} account(s), ${client.chats.length} chat(s)`,
     );
     this.tree.refresh();
+    this.quick.update();
     for (const p of this.panels.values()) void p.load();
     this.viewStateChanged();
   }
@@ -150,6 +263,7 @@ class Kourier implements vscode.Disposable, PanelHost {
         if (row) p.panel.iconPath = this.tree.icon(row);
       }
       this.markVisibleRead();
+      this.quick.update();
       this.link?.onChats();
     });
     client.on("accounts", () => {
@@ -157,6 +271,7 @@ class Kourier implements vscode.Disposable, PanelHost {
       this.log(`${client.accounts.length} account(s)`);
       this.setLinkContext(client);
       this.link?.onAccounts();
+      this.quick.update();
     });
     client.on("loginView", (v) => {
       if (client === this.current) this.link?.onView(v);
@@ -164,6 +279,7 @@ class Kourier implements vscode.Disposable, PanelHost {
     client.on("chatDiff", (d) => this.panels.get(d.chat)?.onDiff(d));
     client.on("chatHeader", (h) => this.panels.get(h.chat)?.onHeader(h.header));
     client.on("notify", (n) => this.onNotify(n));
+    client.on("chatNotice", (n) => void vscode.window.showWarningMessage(n.text));
     client.on("closed", (reason) => {
       if (client !== this.current) return;
       this.log(`disconnected: ${reason}`);
@@ -171,6 +287,7 @@ class Kourier implements vscode.Disposable, PanelHost {
       for (const p of this.panels.values()) p.onClosed(`Not connected: ${reason}.`);
       this.link?.onClosed(reason);
       this.tree.refresh();
+      this.quick.update();
       if (!this.disposed) this.failed(`Not connected: ${reason}.`);
     });
   }
@@ -225,7 +342,11 @@ class Kourier implements vscode.Disposable, PanelHost {
       });
       return;
     }
-    const panel = new ChatPanel(id, this, () => this.panels.delete(id));
+    const panel = new ChatPanel(id, this, () => {
+      this.panels.delete(id);
+      // a closed tab ends its unread hold: opened again, the chat is read as usual
+      this.holdUnread.delete(id);
+    });
     this.panels.set(id, panel);
     this.viewStateChanged();
   }
@@ -243,6 +364,7 @@ class Kourier implements vscode.Disposable, PanelHost {
 
   /** Window focus or a tab's state changed: tell the engine, mark what is in front read. */
   viewStateChanged(): void {
+    this.setContexts();
     const c = this.client();
     if (!c) return;
     let active: number | null = null;
@@ -251,16 +373,20 @@ class Kourier implements vscode.Disposable, PanelHost {
       if (p.active) active = id;
       if (p.visible) visible.push(id);
     }
+    this.log(`focus report: window ${vscode.window.state.focused ? "focused" : "not focused"}, active chat ${active ?? "none"}`);
     c.focus({ focused: vscode.window.state.focused, activeChat: active, visibleChats: visible });
     this.markVisibleRead();
+    this.setContexts();
   }
 
   /** A chat is read when its tab is the active one of a focused window. */
   private markVisibleRead(): void {
+    // a hold ends when its tab goes to the back, even while the window has no focus
+    for (const [id, p] of this.panels) if (!p.active) this.holdUnread.delete(id);
     const c = this.client();
     if (!c || !vscode.window.state.focused) return;
     for (const [id, p] of this.panels) {
-      if (!p.active) continue;
+      if (!p.active || this.holdUnread.has(id)) continue;
       const row = c.chat(id);
       if (!row || (row.unread === 0 && !row.markedUnread) || this.marking.has(id)) continue;
       this.marking.add(id);
@@ -271,19 +397,12 @@ class Kourier implements vscode.Disposable, PanelHost {
   }
 
   private onNotify(n: NotifyEvent): void {
+    this.log(`notify: chat ${n.chat}, author ${n.author ? "set" : "empty"}, preview ${n.preview ? "set" : "empty"}`);
+    this.quick.noteArrival(n);
     if (!vscode.workspace.getConfiguration("kourier").get<boolean>("notifications", true)) return;
     const p = this.panels.get(n.chat);
     if (p?.active && vscode.window.state.focused) return;
-    const row = this.client()?.chat(n.chat);
-    const title = row?.title || n.title || "a chat";
-    const text = n.mentionsMe
-      ? `You were mentioned in ${title}`
-      : row?.group
-        ? `New message in ${title}`
-        : `New message from ${title}`;
-    void vscode.window.showInformationMessage(text, "Open").then((pick) => {
-      if (pick) this.openChat(n.chat);
-    });
+    this.quick.toast(n);
   }
 
   dispose(): void {

@@ -19,6 +19,11 @@ export const Methods = {
   loginStart: "login.start",
   loginSubmit: "login.submit",
   loginCancel: "login.cancel",
+  messageReact: "message.react",
+  messageEdit: "message.edit",
+  messageDelete: "message.delete",
+  chatMarkUnread: "chat.markUnread",
+  chatEditTarget: "chat.editTarget",
   chatsDiff: "chats.diff",
   accountsChanged: "accounts.changed",
   chatDiff: "chat.diff",
@@ -26,6 +31,7 @@ export const Methods = {
   notify: "notify",
   engineClosing: "engine.closing",
   loginView: "login.view",
+  chatNotice: "chat.notice",
 } as const;
 
 export const ErrorCode = {
@@ -291,6 +297,37 @@ count: number,
  */
 mine: boolean, };
 
+export type MessageActions = { 
+/**
+ * A new message may quote it (`chat.send` with `replyTo`).
+ */
+reply: boolean, 
+/**
+ * A reaction may be added or removed (`message.react`).
+ */
+react: boolean, 
+/**
+ * Its text may be edited (`chat.editTarget`, `message.edit`).
+ */
+edit: boolean, 
+/**
+ * It has text to copy.
+ */
+copy: boolean, 
+/**
+ * It may be deleted on this account (`message.delete`, `forEveryone` false).
+ */
+deleteForMe: boolean, 
+/**
+ * It may be deleted for everyone (`message.delete`, `forEveryone` true).
+ */
+deleteForEveryone: boolean, 
+/**
+ * Nobody has it yet (queued or failed): a delete takes it back, so a menu offers one entry
+ * and no "for everyone" choice.
+ */
+takeBack: boolean, };
+
 export type MessageRow = { 
 /**
  * The row's identity in diffs: `m<id>` for a message, `d<day>` for a date header,
@@ -372,7 +409,11 @@ expiry: string,
 /**
  * Why an own message still waits; empty otherwise.
  */
-wait: string, };
+wait: string, 
+/**
+ * What the user may do with it now.
+ */
+actions: MessageActions, };
 
 export type Paging = { 
 /**
@@ -523,13 +564,113 @@ text: string,
 /**
  * The message it answers.
  */
-replyTo: number | null, };
+replyTo: number | null, 
+/**
+ * The text is Markdown: its bold, italic, strike, inline code, `||spoilers||` and links
+ * go out in the network's own form (what the chat cannot carry goes as plain text);
+ * fenced code blocks go as typed, fences included. False: the text goes as typed.
+ */
+markdown: boolean, };
 
 export type SendResult = { 
 /**
  * The new message's id, when it was stored at once.
  */
 message: number | null, };
+
+export type ReactParams = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * The message.
+ */
+message: number, 
+/**
+ * The emoji.
+ */
+emoji: string, 
+/**
+ * Take our reaction back instead.
+ */
+remove: boolean, };
+
+export type EditParams = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * The message.
+ */
+message: number, 
+/**
+ * The new text.
+ */
+text: string, 
+/**
+ * The text is Markdown, as in [`SendParams::markdown`].
+ */
+markdown: boolean, 
+/**
+ * The offer `chat.editTarget` gave for this editor.
+ */
+offer: number | null, };
+
+export type DeleteParams = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * The message.
+ */
+message: number, 
+/**
+ * For everyone (`actions.deleteForEveryone`); false: on this account only, or taken back
+ * when `actions.takeBack`.
+ */
+forEveryone: boolean, };
+
+export type MarkUnreadParams = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * Marked as unread (false: the mark is taken away).
+ */
+marked: boolean, };
+
+export type EditTargetParams = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * The message; `None`: our newest message that may be edited ("edit last").
+ */
+message: number | null, };
+
+export type EditTarget = { 
+/**
+ * The message.
+ */
+message: number, 
+/**
+ * Its text as Markdown, for the composer (sent back with `message.edit`, `markdown` true).
+ */
+text: string, 
+/**
+ * This editor's offer: send it back with `message.edit`.
+ */
+offer: number, 
+/**
+ * The Markdown could not say a spoiler of the message: hidden text the composer does not
+ * show. A save keeps it hidden where the text around it is left unchanged.
+ */
+hiddenLost: boolean, };
 
 export type FocusParams = { 
 /**
@@ -737,13 +878,33 @@ chat: number,
  */
 message: number, 
 /**
- * The chat's title as the list has it (may be empty for a chat the list does not show).
+ * The chat's title as the list has it (may be empty for a chat the list does not show,
+ * and is empty when the notification-content preference hides names).
  */
 title: string, 
 /**
  * We are mentioned.
  */
-mentionsMe: boolean, };
+mentionsMe: boolean, 
+/**
+ * Who wrote it (empty when the preference hides names).
+ */
+author: string, 
+/**
+ * The message in one short line, as the chat list previews it (empty when the preference
+ * hides messages).
+ */
+preview: string, };
+
+export type ChatNotice = { 
+/**
+ * Conversation id, when the notice is about one chat.
+ */
+chat: number | null, 
+/**
+ * The words to show.
+ */
+text: string, };
 
 export type LoginViewEvent = { 
 /**

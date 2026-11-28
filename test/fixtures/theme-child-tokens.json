@@ -1,0 +1,4 @@
+[
+  { "scope": "comment", "settings": { "foreground": "#999999" } },
+  { "scope": "keyword", "settings": { "foreground": "#0000ff", "fontStyle": "bold underline" } }
+]

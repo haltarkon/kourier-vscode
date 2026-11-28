@@ -5,7 +5,7 @@ The chats come from `kourier-engine`, a headless Kourier that every VS Code wind
 user shares over a private socket. It is its own linked device (`--profile vscode`), separate
 from the Kourier app.
 
-Status: X2, linking. An account is linked from VS Code (Signal, as its own device). The link
+Status: X3, dev-friendly (on top of X2, linking). An account is linked from VS Code (Signal, as its own device). The link
 is checked against the engine's test network only so far: the first run against Signal's real
 servers, on the test account, waits for the user's go.
 
@@ -30,7 +30,7 @@ servers, on the test account, waits for the user's go.
   - the unread total as the view's badge.
 - **Chat tabs.** A click opens the chat in a webview tab. A hidden tab's page is dropped (no
   `retainContextWhenHidden`): the extension keeps the rows and draws them again when the tab
-  is shown, and the page keeps the composer's draft. The tab is flat like VS Code's own
+  is shown, and the page keeps the composer's draft and the reply being written. The tab is flat like VS Code's own
   chat: avatars and names, no bubbles. Only VS Code's theme variables are used, under a strict
   Content-Security-Policy (no inline script, no remote content).
   - New messages append live, and older ones load near the top.
@@ -47,6 +47,54 @@ servers, on the test account, waits for the user's go.
   - The first window starts the engine. The others attach to it.
   - It stops by itself 60 s after the last window left (`kourier.stopEngine` stops it at once).
   - Its log is `engine.log` beside the socket.
+
+## X3: dev-friendly
+
+- **Keys.** Every key is a chord: **Ctrl+Alt+K, then a key**. All are rebindable (Keyboard Shortcuts, search
+  `Kourier`). Checked against VS Code's default keybindings and KDE's global shortcuts: no conflict.
+
+  | Chord | Command | When |
+  |---|---|---|
+  | `g` | Go to Chat… (quick pick of every chat, unread first, then by last activity; fuzzy over title and description) | always |
+  | `r` | Quick Reply (answers the newest incoming chat from an input box, then marks it read) | connected |
+  | `n` / `p` | Next / Previous Unread Chat (cycles the unread chats in the side bar's order) | connected |
+  | `c` | Focus Composer | a chat tab is in front |
+  | `m` | Mark Chat Read | a chat tab is in front |
+  | `u` | Mark Chat Unread (toggles) | a chat tab is in front |
+  | `e` | Edit Last Message | a chat tab is in front |
+  | `q` | Reply to Selected Message | a message is selected |
+  | `a` | React to Selected Message… | a message is selected |
+  | `d` | Delete Selected Message… | a message is selected |
+  | `y` | Copy Selected Message Text | a message is selected |
+
+  The context keys are `kourier.chatFocused` and `kourier.messageSelected`.
+- **Status bar.** Right side: the unread total next to a comment icon (icon only at 0, hidden while no account);
+  the tooltip is "N unread messages"; a click is Go to Chat….
+- **Toasts.** A new message shows "title: author: preview" (what is non-empty) with **Reply** (the Quick Reply
+  input for that chat) and **Open**. A refused edit, reaction or delete (`chat.notice`) is a warning.
+- **Messages in a chat tab.** A click selects a message (list selection colours, focus outline, `aria-selected`).
+  With the timeline focused: Up / Down / Home / End move, Escape clears, **R** replies, **E** edits, **Delete**
+  deletes, **Ctrl+C** copies the message text when no text is selected. In the composer: **Alt+Up** selects the
+  newest message and moves focus to the timeline, **Up in an empty composer** edits the last message.
+- **Right-click menu.** VS Code's own menu inside the page (`webview/context`): Reply, Edit, Add Reaction…, Copy
+  Text, Delete… (Cancel Sending / Delete for a message nobody has yet), exactly the entries `MessageRow.actions`
+  allows. Delete asks the Qt app's question as a modal with Delete for Everyone / Delete for Me. A code block's
+  menu has Copy, Insert at Cursor, Open as Untitled File.
+- **Composer.** Markdown is always sent as Markdown. Reply mode: a bar "Replying to <author>: <snippet>", Escape
+  closes it. Edit mode: the composer holds the message's Markdown, a bar "Editing message", Enter saves,
+  Escape restores the draft. An edit in progress survives a hidden tab (message, offer and typed text are kept), and an
+  edit that failed comes back as an edit, never as a new message. When the message holds hidden text (a spoiler) that
+  its Markdown cannot say, a quiet line under the bar says so, and saving keeps it hidden where the text around it is
+  left unchanged. Saving an emptied edit removes a caption; a text refuses it. Reaction chips toggle our reaction (only
+  where `actions.react`).
+- **Code blocks.** Highlighted by `src/highlight/` (VS Code's own TextMate engine, the installed grammars and the
+  colour theme) in the extension host; the page draws the tokens as spans whose colours are set through CSSOM
+  (the CSP stays as strict as before). Without tokens a block is plain monospace.
+- **Pure logic with tests**: `src/chatlist.ts` (order, unread cycle, status text), `src/toast.ts` (toast text, Quick
+  Reply target), `src/messages.ts` (copy text, delete choices, reaction picks), `media/logic.js` (menu context,
+  selection moves, composer modes; shared by the page and the tests).
+- **Proof**: `node scripts/check-x3.mjs <dir for screenshots>` on a hidden run (see below). Needs the engine of X3 and
+  `KOURIER_ARRIVALS_UNREAD=1` for the toast steps.
 
 ## Settings
 
@@ -71,7 +119,7 @@ servers, on the test account, waits for the user's go.
 | `src/linkflow.ts` | the link's states: start, the engine's pages, submit, cancel, the extension's own error pages, when the tab closes (tested without VS Code) |
 | `src/link.ts`, `media/link.js`, `media/link.css` | the Link tab: the webview around `linkflow.ts`, its page and its look (the QR card is black on white in every theme) |
 | `src/qr.ts` | a QR encoder without dependencies (byte mode, versions 1-40, levels L/M/Q/H) and its SVG path |
-| `src/extension.ts` | activation, commands, focus report, read marks, notifications |
+| `src/extension.ts`, `src/quick.ts` | activation, commands, focus report, read marks, context keys; the status bar, Go to Chat, Quick Reply, toasts |
 | `test/` | unit tests of the parts that run without VS Code (`node --test`) |
 | `scripts/` | the hidden run: VS Code in a nested KWin against a fixture engine, driven over CDP |
 
@@ -93,6 +141,8 @@ window on the desktop and makes no sound, and it contacts no network:
 KOURIER_ENGINE=/path/to/kourier-engine scripts/run-hidden.sh
 node scripts/check-hidden.mjs /path/to/shots     # the X1 proof, with screenshots
 KOURIER_LINK=1 KOURIER_ENGINE=/path/to/kourier-engine scripts/run-hidden.sh   # no account at the start
+KOURIER_ARRIVALS_UNREAD=1 KOURIER_ENGINE=... scripts/run-hidden.sh   # the arrivals stay unread and notify (toasts)
+node scripts/check-x3.mjs /path/to/shots         # the X3 proof: chords, switcher, menu, reply/edit/react/delete, keybinding conflicts
 node scripts/check-link.mjs /path/to/shots       # the X2 proof: link tab, Cancel, QR, a second window told it waits, the account listed
 touch .run/stop      # the scope ends after the engine's 20 s grace time
 systemctl --user stop kourier-vscode-run.scope   # or at once

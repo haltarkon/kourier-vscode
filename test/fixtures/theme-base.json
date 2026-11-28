@@ -1,0 +1,11 @@
+{
+  // base theme with comments and trailing commas
+  "name": "Base",
+  "colors": { "editor.foreground": "#111111", "editor.background": "#ffffff", },
+  "tokenColors": [
+    { "scope": "comment", "settings": { "foreground": "#008000", "fontStyle": "italic" } },
+    { "scope": ["string", "string.quoted"], "settings": { "foreground": "#a31515" } },
+    /* a default entry that must be ignored */
+    { "settings": { "foreground": "#222222" } },
+  ],
+}

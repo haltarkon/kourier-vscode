@@ -4,6 +4,7 @@
 # sound), against a fixture engine: `--fixture --arrivals`, nothing contacts a network.
 #   KOURIER_ENGINE=/path/to/kourier-engine scripts/run-hidden.sh     (returns at once)
 #   KOURIER_LINK=1 ...                     no account at the start: Add Account links the fake one
+#   KOURIER_ARRIVALS_UNREAD=1 ...          the arrivals are unread and notify (toasts)
 #   KOURIER_LINK=hold ...                  the same, and its first QR code stays (for pictures)
 #   scripts/cdp.mjs --title ws-a shot a.png                           (drive it)
 #   touch .run/stop                                                   (end it; or systemctl --user stop kourier-vscode-run.scope)
@@ -21,6 +22,8 @@ if [ -n "${KOURIER_LINK:-}" ]; then
   [ "$KOURIER_LINK" = hold ] && args="$args, \"--hold-link\""
 else
   args="\"--fixture\", \"--arrivals\", \"$arrivals\""
+  # KOURIER_ARRIVALS_UNREAD=1: the arrivals stay unread and notify (the toast checks of X3)
+  [ -n "${KOURIER_ARRIVALS_UNREAD:-}" ] && args="$args, \"--arrivals-unread\""
 fi
 cat > "$run/udd/User/settings.json" <<JSON
 {
@@ -36,6 +39,7 @@ cat > "$run/udd/User/settings.json" <<JSON
   "chat.disableAIFeatures": true,
   "security.workspace.trust.enabled": false,
   "window.titleBarStyle": "custom",
+  "window.dialogStyle": "custom",
   "git.openRepositoryInParentFolders": "never"
 }
 JSON
