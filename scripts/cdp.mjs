@@ -109,7 +109,7 @@ async function key(chord) {
   const parts = chord.split("+");
   const k = parts.pop();
   const modifiers = parts.reduce((a, m) => a | ({ alt: 1, ctrl: 2, meta: 4, shift: 8 })[m], 0);
-  const codes = { Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, Tab: 9, Backspace: 8 };
+  const codes = { Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, Tab: 9, Backspace: 8, Home: 36, End: 35 };
   const vk = codes[k] ?? k.toUpperCase().charCodeAt(0);
   const code = k.length === 1 ? "Key" + k.toUpperCase() : k;
   const text = k === "Enter" && !modifiers ? "\r" : undefined;

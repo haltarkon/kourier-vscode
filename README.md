@@ -96,6 +96,42 @@ servers, on the test account, waits for the user's go.
 - **Proof**: `node scripts/check-x3.mjs <dir for screenshots>` on a hidden run (see below). Needs the engine of X3 and
   `KOURIER_ARRIVALS_UNREAD=1` for the toast steps.
 
+## X3s: Send to Chat
+
+Code, files, changes and terminal text go from the editor into a chat's composer. **Nothing leaves without Enter**:
+the chat's tab opens and the snippet waits in its composer (appended to what is typed, after a blank line; a reply or
+edit in progress stays). All commands show only while connected with an account; every one ends in the same pick,
+"Send to Chat" (the chats as in Go to Chat, the chat of the chat tab used last first; Escape sends nothing).
+
+| Command | Where | What it sends |
+|---|---|---|
+| Send to Chat… | palette, editor right-click, **Ctrl+Alt+K, S** in a text editor | each non-empty selection as its own block (a selection inside one line sends its exact text, several lines are widened to whole lines), else the whole file |
+| Send File to Chat… | Explorer right-click (files), editor tab right-click | every selected file, each its own block; an open unsaved document sends what the editor shows; a file with a NUL in its first 8 KB is refused ("<name> is not a text file."), a file over 16 MB too |
+| Send Changes to Chat… | palette (the active file), Source Control resource right-click (git) | `git diff HEAD` of the file as a `diff` block, header `` `path` changes `` (the built-in git extension's API) |
+| Send Selection to Chat… | terminal right-click when text is selected | the selected text, header `Terminal (<name>)` |
+| Send Last Command's Output to Chat… | palette, terminal right-click with shell integration | `$ <command line>` and its output, header `Terminal (<name>)` plus `, exit code N` when not 0 |
+
+- **Header.** `` `src/hub.rs` lines 120-148 `` (`line 7` for one line, just the path for a whole file), the path as inline
+  code so no receiver links `hub.rs`. Inside a workspace folder the path is the relative one (with the folder name in
+  a multi-root workspace); a file outside every folder sends only its base name, never an absolute path; an untitled
+  document its name. The code follows in a fence one backtick longer than any run inside it, with the language
+  (`rust`, `bash` for shell scripts, `tsx`, none for plain text).
+- **Cut rule.** One send carries up to **200 lines / 16 KB** (UTF-8) in all its blocks. A block that is cut ends with
+  `… N more lines not sent` (terminal output, whose end is where the error is, keeps its LAST lines and says
+  `… N earlier lines not sent` above the fence); blocks that do not fit at all are counted, `… N more files not sent` /
+  `… N more selections not sent`. The note is in the composer, so it is visible before Enter.
+- **Terminal selection and the clipboard.** VS Code 1.100's stable API has no terminal selection, so the command runs
+  VS Code's own *Copy Selection*, reads the clipboard and always puts back what was there. The API reads text only: a
+  clipboard that held something else (an image) is not put back.
+- **Shell integration.** The last command's output comes from VS Code's shell integration
+  (`terminal.integrated.shellIntegration.enabled`; bash, zsh, fish and PowerShell are supported). The extension reads
+  each command from its start and keeps the last 256 KB of the latest command of each terminal. A terminal without it,
+  or one where nothing ran since the window started, gets an information message saying so. The right-click entry is
+  shown only while `terminalShellIntegrationEnabled`.
+- **Pure logic with tests**: `src/share.ts` (fence, language, cut/tail, header, terminal text cleaner, selection
+  lines), `joinDraft` in `media/logic.js`. The VS Code side is `src/sharecmd.ts` and `src/terminal.ts`.
+- **Proof**: `node scripts/check-x3s.mjs <dir for screenshots>` on a hidden run (see below).
+
 ## Settings
 
 | Setting | Default | What |
@@ -120,6 +156,7 @@ servers, on the test account, waits for the user's go.
 | `src/link.ts`, `media/link.js`, `media/link.css` | the Link tab: the webview around `linkflow.ts`, its page and its look (the QR card is black on white in every theme) |
 | `src/qr.ts` | a QR encoder without dependencies (byte mode, versions 1-40, levels L/M/Q/H) and its SVG path |
 | `src/extension.ts`, `src/quick.ts` | activation, commands, focus report, read marks, context keys; the status bar, Go to Chat, Quick Reply, toasts |
+| `src/share.ts`, `src/sharecmd.ts`, `src/terminal.ts` | Send to Chat: the pure rules (fence, header, cut, terminal text), the editor / file / git / terminal side, the shell-integration reader |
 | `test/` | unit tests of the parts that run without VS Code (`node --test`) |
 | `scripts/` | the hidden run: VS Code in a nested KWin against a fixture engine, driven over CDP |
 

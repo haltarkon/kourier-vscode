@@ -190,3 +190,14 @@ test("edit-hidden-lost: a quiet note while editing a message with hidden text th
   // The page was not dropped: the open edit keeps its own note.
   assert.equal(L.failed(s, "", { reason: "x", text: "new", message: 4, offer: 17 }).state, s);
 });
+
+test("Send to Chat: how the snippet joins the draft", () => {
+  assert.equal(L.joinDraft("", "a\nb"), "a\nb\n");
+  assert.equal(L.joinDraft("", "a\n"), "a\n");
+  assert.equal(L.joinDraft("hi", "x"), "hi\n\nx\n");
+  assert.equal(L.joinDraft("hi\n", "x"), "hi\n\nx\n");
+  assert.equal(L.joinDraft("hi\n\n", "x"), "hi\n\nx\n");
+  assert.equal(L.joinDraft("hi\n\n\n", "x"), "hi\n\n\nx\n");
+  // twice in a row: the second lands after the first with a blank line between
+  assert.equal(L.joinDraft(L.joinDraft("", "one"), "two"), "one\n\ntwo\n");
+});

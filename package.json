@@ -207,6 +207,31 @@
         "command": "kourier.openCodeAsFile",
         "title": "Open as Untitled File",
         "category": "Kourier"
+      },
+      {
+        "command": "kourier.sendToChat",
+        "title": "Send to Chat…",
+        "category": "Kourier"
+      },
+      {
+        "command": "kourier.sendFileToChat",
+        "title": "Send File to Chat…",
+        "category": "Kourier"
+      },
+      {
+        "command": "kourier.sendDiffToChat",
+        "title": "Send Changes to Chat…",
+        "category": "Kourier"
+      },
+      {
+        "command": "kourier.sendTerminalSelectionToChat",
+        "title": "Send Selection to Chat…",
+        "category": "Kourier"
+      },
+      {
+        "command": "kourier.sendTerminalOutputToChat",
+        "title": "Send Last Command's Output to Chat…",
+        "category": "Kourier"
       }
     ],
     "menus": {
@@ -294,6 +319,26 @@
         {
           "command": "kourier.copyMessageText",
           "when": "kourier.chatFocused && kourier.messageSelected"
+        },
+        {
+          "command": "kourier.sendToChat",
+          "when": "kourier.state == connected && !kourier.noAccounts && editorIsOpen"
+        },
+        {
+          "command": "kourier.sendFileToChat",
+          "when": "false"
+        },
+        {
+          "command": "kourier.sendDiffToChat",
+          "when": "kourier.state == connected && !kourier.noAccounts && editorIsOpen"
+        },
+        {
+          "command": "kourier.sendTerminalSelectionToChat",
+          "when": "false"
+        },
+        {
+          "command": "kourier.sendTerminalOutputToChat",
+          "when": "kourier.state == connected && !kourier.noAccounts"
         }
       ],
       "view/title": [
@@ -358,6 +403,46 @@
           "command": "kourier.openCodeAsFile",
           "when": "webviewId == 'kourier.chat' && webviewSection == 'code'",
           "group": "1_code@3"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "kourier.sendToChat",
+          "when": "kourier.state == connected && !kourier.noAccounts && editorTextFocus",
+          "group": "z_kourier@1"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "kourier.sendFileToChat",
+          "when": "kourier.state == connected && !kourier.noAccounts && !explorerResourceIsFolder",
+          "group": "z_kourier@1"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "kourier.sendFileToChat",
+          "when": "kourier.state == connected && !kourier.noAccounts",
+          "group": "z_kourier@1"
+        }
+      ],
+      "scm/resourceState/context": [
+        {
+          "command": "kourier.sendDiffToChat",
+          "when": "kourier.state == connected && !kourier.noAccounts && scmProvider == git",
+          "group": "z_kourier@1"
+        }
+      ],
+      "terminal/context": [
+        {
+          "command": "kourier.sendTerminalSelectionToChat",
+          "when": "kourier.state == connected && !kourier.noAccounts && terminalTextSelected",
+          "group": "z_kourier@1"
+        },
+        {
+          "command": "kourier.sendTerminalOutputToChat",
+          "when": "kourier.state == connected && !kourier.noAccounts && terminalShellIntegrationEnabled",
+          "group": "z_kourier@2"
         }
       ]
     },
@@ -451,6 +536,11 @@
         "command": "kourier.copyMessageText",
         "key": "ctrl+alt+k y",
         "when": "kourier.chatFocused && kourier.messageSelected"
+      },
+      {
+        "command": "kourier.sendToChat",
+        "key": "ctrl+alt+k s",
+        "when": "kourier.state == connected && !kourier.noAccounts && editorTextFocus"
       }
     ]
   },

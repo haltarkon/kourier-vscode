@@ -264,6 +264,12 @@ export class ChatPanel {
     this.post({ type: "focusComposer" });
   }
 
+  /** Send to Chat: the snippet goes into the composer (queued until the page is ready); Enter sends. */
+  insertSnippet(text: string): void {
+    this.panel.reveal(undefined, false);
+    this.post({ type: "insertText", text });
+  }
+
   replyTo(message?: number | null): void {
     const t = this.target(message);
     if (!t || !this.allowed(t.row, "reply", "replied to")) return;

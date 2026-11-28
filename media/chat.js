@@ -636,6 +636,13 @@
         renderMode();
         text.focus();
         break;
+      case "insertText":
+        // Send to Chat: the snippet joins the draft (a reply or edit stays as it is), nothing is sent
+        setComposerText(L.joinDraft(text.value, m.text));
+        text.setSelectionRange(text.value.length, text.value.length);
+        text.scrollTop = text.scrollHeight;
+        text.focus();
+        break;
       case "focusComposer":
         if (!text.disabled) text.focus();
         break;

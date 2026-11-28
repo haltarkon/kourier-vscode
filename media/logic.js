@@ -187,5 +187,20 @@
     return { state, text };
   }
 
-  return { stateToKeep, restore, failed, editNote, isMessage, menuContext, codeContext, snippet, move, composer, startReply, startEdit, cancel, submit, finish, draftToKeep };
+  /**
+   * The composer's text after Send to Chat put `snippet` into it: appended to the draft, a
+   * non-empty draft that does not end with a blank line gets one first, and the result ends
+   * with a line break so the caret lands on a line of its own.
+   */
+  function joinDraft(draft, snippet) {
+    let out = draft;
+    if (out !== "") {
+      const trailing = /\n*$/.exec(out)[0].length;
+      out += "\n".repeat(Math.max(0, 2 - trailing));
+    }
+    out += snippet;
+    return out.endsWith("\n") ? out : out + "\n";
+  }
+
+  return { joinDraft, stateToKeep, restore, failed, editNote, isMessage, menuContext, codeContext, snippet, move, composer, startReply, startEdit, cancel, submit, finish, draftToKeep };
 });

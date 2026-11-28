@@ -13,6 +13,8 @@ import { pickNetwork } from "./linkflow";
 import { createHighlighter, type Highlighter } from "./highlight";
 import { ChatPanel, type PanelHost } from "./panel";
 import { Quick } from "./quick";
+import * as share from "./sharecmd";
+import { TerminalWatch } from "./terminal";
 import { Connection } from "./rpc";
 import { ChatTree } from "./tree";
 import type { NotifyEvent } from "./wire";
@@ -45,6 +47,9 @@ class Kourier implements vscode.Disposable, PanelHost {
   readonly extensionUri: vscode.Uri;
   readonly highlighter: Highlighter;
   private readonly quick: Quick;
+  private readonly terminals = new TerminalWatch();
+  /** The chat of the chat tab that was active last (Send to Chat offers it first). */
+  private recentChat?: number;
   private readonly view: vscode.TreeView<unknown>;
   private current?: Client;
   private connecting?: Promise<void>;
@@ -77,11 +82,22 @@ class Kourier implements vscode.Disposable, PanelHost {
       client: () => this.client(),
       openChat: (id) => this.openChat(id),
       activeChat: () => this.activePanel()?.chatId,
+      recentChat: () => (this.recentChat !== undefined && this.panels.has(this.recentChat) ? this.recentChat : undefined),
       icon: (row) => this.tree.icon(row),
     });
     const cmd = (id: string, fn: (...a: any[]) => unknown) => vscode.commands.registerCommand(id, fn);
     this.subs.push(
       this.quick,
+      this.terminals,
+      cmd("kourier.sendToChat", () => this.sendToChat(share.fromEditor())),
+      cmd("kourier.sendFileToChat", async (uri?: vscode.Uri, uris?: vscode.Uri[]) =>
+        this.sendToChat(await share.fromFiles(uri, uris)),
+      ),
+      cmd("kourier.sendDiffToChat", async (arg?: unknown, rest?: unknown) =>
+        this.sendToChat(await share.fromDiff(arg, rest)),
+      ),
+      cmd("kourier.sendTerminalSelectionToChat", async () => this.sendToChat(await share.fromTerminalSelection())),
+      cmd("kourier.sendTerminalOutputToChat", () => this.sendToChat(share.fromTerminalOutput(this.terminals))),
       this.highlighter,
       this.highlighter.onDidChange(() => {
         for (const p of this.panels.values()) p.rehighlight();
@@ -143,6 +159,15 @@ class Kourier implements vscode.Disposable, PanelHost {
     );
     this.setState("connecting");
     this.setContexts();
+  }
+
+  /** Send to Chat: one chat pick, then the snippet waits in that chat's composer for Enter. */
+  private async sendToChat(text: string | undefined): Promise<void> {
+    if (!text) return;
+    const id = await this.quick.pickChat("Send to Chat");
+    if (id === undefined) return;
+    this.openChat(id);
+    this.panels.get(id)?.insertSnippet(text);
   }
 
   /** The chat tab in front, if one is. */
@@ -370,7 +395,10 @@ class Kourier implements vscode.Disposable, PanelHost {
     let active: number | null = null;
     const visible: number[] = [];
     for (const [id, p] of this.panels) {
-      if (p.active) active = id;
+      if (p.active) {
+        active = id;
+        this.recentChat = id;
+      }
       if (p.visible) visible.push(id);
     }
     this.log(`focus report: window ${vscode.window.state.focused ? "focused" : "not focused"}, active chat ${active ?? "none"}`);

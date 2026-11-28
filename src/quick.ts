@@ -14,6 +14,8 @@ export interface QuickHost {
   openChat(id: number): void;
   /** The chat of the active chat tab, if one is in front. */
   activeChat(): number | undefined;
+  /** The chat of the most recently active chat tab (it may be in the back now). */
+  recentChat(): number | undefined;
   icon(row: ChatRow): vscode.Uri;
 }
 
@@ -71,6 +73,31 @@ export class Quick implements vscode.Disposable {
       matchOnDescription: true,
     });
     if (pick) this.host.openChat(pick.id);
+  }
+
+  /** One pick for Send to Chat: the chats ordered as Go to Chat, the recent chat tab's first. */
+  async pickChat(title = "Send to Chat"): Promise<number | undefined> {
+    const c = this.needClient();
+    if (!c) return undefined;
+    const accountName = (id: number) => c.accounts.find((a) => a.id === id)?.name;
+    let rows = orderChats(c.chats);
+    const recent = this.host.recentChat();
+    const at = rows.findIndex((r) => r.id === recent);
+    if (at > 0) rows = [rows[at], ...rows.slice(0, at), ...rows.slice(at + 1)];
+    if (!rows.length) {
+      void vscode.window.showInformationMessage("There are no chats yet.");
+      return undefined;
+    }
+    const pick = await vscode.window.showQuickPick(
+      rows.map((row) => ({
+        label: row.title || " ",
+        description: chatDescription(row, accountName(row.account)),
+        iconPath: this.host.icon(row),
+        id: row.id,
+      })),
+      { title, placeHolder: "Chat name", matchOnDescription: true },
+    );
+    return pick?.id;
   }
 
   cycle(dir: 1 | -1): void {
