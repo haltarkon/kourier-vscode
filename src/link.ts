@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import type { Client } from "./client";
 import { LinkFlow, type LinkPage } from "./linkflow";
+import { testHook } from "./testhooks";
 import type { LoginValue, LoginView } from "./wire";
 
 /** What the page may ask (`media/link.js` sends these). */
@@ -16,13 +17,19 @@ type FromWebview =
   | { type: "submit"; values: LoginValue[] }
   | { type: "retry" }
   | { type: "cancel" }
-  | { type: "leave" };
+  | { type: "leave" }
+  | { type: "accept"; ticked?: boolean }
+  | { type: "forceRestart" }
+  | { type: "declineRestart" }
+  | { type: "switchFlow" };
 
 export interface LinkHost {
   client(): Client | undefined;
   connect(): Promise<void>;
   extensionUri: vscode.Uri;
   log(line: string): void;
+  /** Accepting a warning restarts the engine: the host reattaches and calls `resume`. */
+  restarting?(panel: LinkPanel, network: string): void;
 }
 
 export class LinkPanel {
@@ -31,10 +38,22 @@ export class LinkPanel {
   /** The page said `ready` and has not been hidden since. */
   private ready = false;
   private disposed = false;
+  /**
+   * Test hook (`KOURIER_TEST_PAGE_HOLD_MS`, with the kinds in `KOURIER_TEST_PAGE_HOLD_KINDS`, default `qr,code`): a page of
+   * such a kind stays on screen this long, whatever the engine does next, so a slow screenshot of the hidden desktop shows it.
+   */
+  private readonly holdMs = Number(testHook("KOURIER_TEST_PAGE_HOLD_MS") ?? 0);
+  private readonly holdKinds = (testHook("KOURIER_TEST_PAGE_HOLD_KINDS") ?? "qr,code").split(",");
+  private heldUntil = 0;
+  private shown?: LinkPage;
+  private pendingPage?: LinkPage;
+  private pendingClose = false;
+  private holdTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
     private readonly host: LinkHost,
     onDispose: () => void,
+    network?: string,
   ) {
     this.panel = vscode.window.createWebviewPanel(
       "kourier.link",
@@ -54,6 +73,7 @@ export class LinkPanel {
     });
     this.panel.onDidDispose(() => {
       this.disposed = true;
+      if (this.holdTimer) clearTimeout(this.holdTimer);
       this.flow.disposed();
       onDispose();
     });
@@ -64,11 +84,17 @@ export class LinkPanel {
       },
       close: () => {
         if (this.disposed) return;
+        if (this.held()) {
+          this.pendingClose = true;
+          this.armHold();
+          return;
+        }
         this.panel.dispose();
         void vscode.commands.executeCommand("kourier.chats.focus");
       },
       log: (l) => host.log(l),
-    }, { connect: () => host.connect() });
+      restarting: (n) => host.restarting?.(this, n),
+    }, { connect: () => host.connect(), network });
     void this.flow.start();
   }
 
@@ -92,12 +118,54 @@ export class LinkPanel {
     this.flow.onChats();
   }
 
-  onClosed(reason: string): void {
-    this.flow.onClosed(reason);
+  onClosed(reason: string, restart = false): void {
+    this.flow.onClosed(reason, restart);
+  }
+
+  /** This tab pressed Accept and the engine restarted: it is the one that goes on. */
+  get waitingForRestart(): boolean {
+    return !this.disposed && this.flow.waitingForRestart;
+  }
+
+  /** The reattach failed: a waiting tab shows a page with Try Again. */
+  restartFailed(reason: string): void {
+    this.flow.restartFailed(reason);
+  }
+
+  /** The engine is back: start the link again (the warning was accepted). */
+  resume(): void {
+    void this.flow.resume();
+  }
+
+  private held(): boolean {
+    return this.holdMs > 0 && Date.now() < this.heldUntil;
+  }
+
+  private armHold(): void {
+    if (this.holdTimer) clearTimeout(this.holdTimer);
+    this.holdTimer = setTimeout(() => {
+      this.holdTimer = undefined;
+      this.heldUntil = 0;
+      if (this.pendingPage) this.post(this.pendingPage);
+      this.pendingPage = undefined;
+      if (this.pendingClose && !this.disposed) {
+        this.pendingClose = false;
+        this.panel.dispose();
+        void vscode.commands.executeCommand("kourier.chats.focus");
+      }
+    }, Math.max(0, this.heldUntil - Date.now()));
   }
 
   private post(page: LinkPage): void {
-    if (this.disposed || !this.ready) return;
+    if (this.disposed) return;
+    if (this.held()) {
+      this.pendingPage = page;
+      this.armHold();
+      return;
+    }
+    this.shown = page;
+    if (this.holdMs > 0 && this.holdKinds.includes(page.kind)) this.heldUntil = Date.now() + this.holdMs;
+    if (!this.ready) return;
     void this.panel.webview.postMessage({ type: "page", page });
   }
 
@@ -105,7 +173,8 @@ export class LinkPanel {
     switch (m.type) {
       case "ready":
         this.ready = true;
-        this.post(this.flow.current);
+        if (this.held() && this.shown) void this.panel.webview.postMessage({ type: "page", page: this.shown });
+        else this.post(this.flow.current);
         break;
       case "submit":
         if (Array.isArray(m.values)) {
@@ -117,6 +186,18 @@ export class LinkPanel {
         break;
       case "retry":
         void this.flow.start();
+        break;
+      case "accept":
+        void this.flow.accept(m.ticked === true);
+        break;
+      case "forceRestart":
+        void this.flow.forceRestart();
+        break;
+      case "declineRestart":
+        this.flow.declineRestart();
+        break;
+      case "switchFlow":
+        void this.flow.switchFlow();
         break;
       case "cancel":
       case "leave":

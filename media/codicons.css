@@ -1,0 +1,29 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Our own small stylesheet for VS Code's icon font: only the code points the media rows use. The
+   font file is VS Code's own (codicon.ttf in its out/media directory); icons.js loads it as the
+   family "Kourier Codicon" and sets body.icons. Without it every icon stays hidden and the text
+   next to it (a badge, a label) shows. */
+.ci { display: none; font-style: normal; line-height: 1; }
+body.icons .ci { display: inline-block; font-family: "Kourier Codicon"; font-size: 16px; vertical-align: text-bottom; }
+.codicon-file::before { content: "\ea7b"; }
+.codicon-file-pdf::before { content: "\eaeb"; }
+.codicon-file-zip::before { content: "\eaef"; }
+.codicon-file-text::before { content: "\ec5e"; }
+.codicon-file-media::before { content: "\eaea"; }
+.codicon-file-binary::before { content: "\eae8"; }
+.codicon-unmute::before { content: "\eb75"; }
+.codicon-device-camera-video::before { content: "\ead9"; }
+.codicon-table::before { content: "\ebb7"; }
+.codicon-graph::before { content: "\eb03"; }
+.codicon-folder::before { content: "\ea83"; }
+.codicon-play::before { content: "\eb2c"; }
+.codicon-cloud-download::before { content: "\eac2"; }
+.codicon-close::before { content: "\ea76"; }
+.codicon-link-external::before { content: "\eb14"; }
+.codicon-save::before { content: "\eb4b"; }
+.codicon-save-as::before { content: "\eb4a"; }
+.codicon-zoom-in::before { content: "\eb81"; }
+.codicon-zoom-out::before { content: "\eb82"; }
+.codicon-chevron-left::before { content: "\eab5"; }
+.codicon-chevron-right::before { content: "\eab6"; }
+.codicon-refresh::before { content: "\eb37"; }

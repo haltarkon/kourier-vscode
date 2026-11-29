@@ -12,7 +12,7 @@
 //     wwait <title> <js> [ms]     poll until that chat tab's expression is truthy
 //     wclick <title> <selector>   click the middle of the last element matching <selector> in that chat
 //                                 tab (the tab must be in front)
-// A chat tab is named by a part of its header title, the Link tab by "Link: <heading>" ("" = any).
+// A chat tab is named by a part of its header title, the viewer tab by "Viewer: <file name>", the Link tab by "Link: <heading>" ("" = any).
 const args = process.argv.slice(2);
 let port = Number(process.env.KOURIER_CDP_PORT || 9431);
 let title = "";
@@ -80,9 +80,9 @@ function webviewTargets(all) {
 // A chat tab is named by its header's title, the Link tab by "Link: " and its page's heading.
 const IN_DOC = (expr) =>
   `(() => { const f = document.getElementById('active-frame'); const doc = f && f.contentDocument;` +
-  ` if (!doc) return { skip: true }; const chat = doc.getElementById('log'); const link = doc.getElementById('page');` +
-  ` if (!chat && !link) return { skip: true };` +
-  ` const title = chat ? doc.getElementById('title').textContent : 'Link: ' + (doc.querySelector('#page .title')?.textContent ?? '');` +
+  ` if (!doc) return { skip: true }; const chat = doc.getElementById('log'); const link = doc.getElementById('page'); const viewer = doc.getElementById('stage');` +
+  ` if (!chat && !link && !viewer) return { skip: true };` +
+  ` const title = chat ? doc.getElementById('title').textContent : viewer ? 'Viewer: ' + (doc.getElementById('name')?.textContent ?? '') : 'Link: ' + (doc.querySelector('#page .title')?.textContent ?? '');` +
   ` return { title, value: (${expr}) }; })()`;
 
 async function chatTabs(expr) {
@@ -162,7 +162,8 @@ try {
       if (Date.now() > deadline) throw new Error(`timeout: ${want}: ${expr} (${JSON.stringify(tabs)})`);
       await sleep(400);
     }
-  } else if (cmd === "wclick") {
+  } else if (cmd === "wclick" || cmd === "whover") {
+    // whover: the pointer moves onto the element (no press), e.g. to show a row's hover state in a picture
     const [want, selector] = rest;
     const sel = JSON.stringify(selector);
     const tabs = await chatTabs(
@@ -182,8 +183,13 @@ try {
     if (!frame) throw new Error(`the tab "${want}" is not visible`);
     const x = frame.x + tab.value.x;
     const y = frame.y + tab.value.y;
-    await click(x, y);
-    console.log("clicked", Math.round(x), Math.round(y));
+    if (cmd === "whover") {
+      await main.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
+      console.log("hovered", Math.round(x), Math.round(y));
+    } else {
+      await click(x, y);
+      console.log("clicked", Math.round(x), Math.round(y));
+    }
   } else {
     console.error("unknown command; see the head of this file");
     process.exit(2);

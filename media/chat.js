@@ -18,6 +18,7 @@
   const modeClose = /** @type {HTMLElement} */ (document.getElementById("mode-close"));
   const modeNote = /** @type {HTMLElement} */ (document.getElementById("mode-note"));
   const L = /** @type {any} */ (globalThis).KourierLogic;
+  const CM = /** @type {any} */ (globalThis).KourierChatMedia.create({ vs, root: log, chat: () => chatId });
 
   /** @type {any[]} */
   let rows = [];
@@ -36,6 +37,8 @@
   const avatarUrls = new Map();
   /** @type {Map<string, HTMLElement[]>} avatar key → nodes waiting for it */
   const avatarWaiting = new Map();
+  /** The engine generation the caches belong to (a restart can bring a new profile: ids differ). */
+  let epoch = -1;
 
   /**
    * @param {string} tag
@@ -180,7 +183,7 @@
     return null;
   }
 
-  function block(/** @type {any} */ b) {
+  function block(/** @type {any} */ b, /** @type {any} */ row) {
     switch (b.type) {
       case "text": {
         const t = el("div", "text" + (b.jumbo ? " jumbo" : ""));
@@ -196,6 +199,12 @@
         q.appendChild(el("div", undefined, b.text));
         return q;
       }
+      case "image":
+        return CM.image(b, row);
+      case "album":
+        return CM.album(b, row);
+      case "file":
+        return CM.file(b, row);
       case "attachment":
         return el("div", "attachment", b.detail ? `${b.label} · ${b.detail}` : b.label);
       default:
@@ -238,7 +247,7 @@
     m.dataset.key = r.key;
     const isMsg = L.isMessage(r);
     r.blocks.forEach((/** @type {any} */ b, /** @type {number} */ i) => {
-      const n = block(b);
+      const n = block(b, r);
       if (b.type === "code") {
         n.dataset.block = String(i);
         const have = tokenCache.get(r.key + "#" + i);
@@ -324,6 +333,7 @@
     selectedKey = had && rows.some((r) => r.key === had) ? had : "";
     log.textContent = "";
     for (const r of rows) log.appendChild(renderRow(r));
+    CM.sweep();
     log.scrollTop = log.scrollHeight;
     if (had && !selectedKey) vs.postMessage({ type: "selection", message: null });
   }
@@ -366,11 +376,16 @@
         case "change":
           if (op.at < rows.length) {
             rows[op.at] = op.row;
-            log.children[op.at].replaceWith(renderRow(op.row));
+            const old = /** @type {HTMLElement} */ (log.children[op.at]);
+            const fresh = renderRow(op.row);
+            const resume = CM.keepPlayers(old, fresh);
+            old.replaceWith(fresh);
+            resume();
           }
           break;
       }
     }
+    CM.sweep();
     if (selectedKey && selectedIndex() < 0) select(-1, false);
     if (stick) log.scrollTop = log.scrollHeight;
     else if (grewAbove) log.scrollTop = log.scrollHeight - fromBottom;
@@ -590,9 +605,16 @@
 
   window.addEventListener("message", (ev) => {
     const m = ev.data;
+    if (CM.onMessage(m)) return;
     switch (m.type) {
       case "init":
         closed = "";
+        if (m.epoch !== epoch) {
+          epoch = m.epoch;
+          avatarUrls.clear();
+          avatarWaiting.clear();
+          CM.onMessage({ type: "engineReset" });
+        }
         chatId = m.chat;
         tokenCache.clear();
         paging = m.paging;

@@ -32,6 +32,11 @@ export class ChatTree implements vscode.TreeDataProvider<ChatRow>, vscode.FileDe
   view?: vscode.TreeView<ChatRow>;
   private shownUnread = new Map<number, string>();
 
+  /** A new engine: what was shown for its ids is void. */
+  reset(): void {
+    this.shownUnread = new Map();
+  }
+
   constructor(
     private readonly client: () => Client | undefined,
     private readonly avatars: Avatars,

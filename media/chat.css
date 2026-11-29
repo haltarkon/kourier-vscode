@@ -158,3 +158,67 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 
 .c0 { background: #3b7dd8; } .c1 { background: #7b5cc4; } .c2 { background: #c2477a; } .c3 { background: #c2622d; }
 .c4 { background: #2f9461; } .c5 { background: #20879b; } .c6 { background: #8a6d2f; } .c7 { background: #5a6b80; }
+
+/* ---- media: previews, albums, file cards, players ---- */
+.media.image { margin: 3px 0; }
+.pic {
+  position: relative; overflow: hidden; border-radius: 6px; max-width: 100%;
+  background: var(--vscode-editor-inactiveSelectionBackground);
+}
+.pic.sticker { background: transparent; }
+.pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pic img:not([src]) { visibility: hidden; }
+.pic img.blur { filter: blur(2px); }
+.pic.sticker img { object-fit: contain; }
+.pic.open { cursor: pointer; }
+.pic.open:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.pic .play {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  background: var(--vscode-button-background); color: var(--vscode-button-foreground); padding: 4px 12px;
+}
+.mlabel { color: var(--vscode-descriptionForeground); font-size: 0.85em; }
+.mstate { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 3px; font-size: 0.9em; color: var(--vscode-descriptionForeground); }
+.mstate progress { width: 140px; height: 6px; }
+.mstate.failed .note { color: var(--vscode-errorForeground); }
+.mstate .note { font-style: normal; }
+
+.album { display: flex; flex-direction: column; gap: 2px; width: 100%; max-width: 400px; margin: 3px 0; }
+.arow { display: flex; gap: 2px; width: 100%; }
+.pic.tile { border-radius: 2px; min-width: 0; height: 100%; }
+.pic .more {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 1.6em; font-weight: 600;
+}
+.pic .tnote {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 4px; font-size: 0.78em; text-align: center;
+  background: rgba(0, 0, 0, 0.55); color: #fff;
+}
+
+.filecard {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 3px 0; padding: 6px 10px; max-width: 460px;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent)); border-radius: 6px;
+  background: var(--vscode-textCodeBlock-background);
+}
+.filecard.open { cursor: pointer; }
+.filecard.open:hover { background: var(--vscode-list-hoverBackground); }
+.filecard:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.ficon {
+  width: 36px; height: 36px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 4px; background: var(--vscode-editor-inactiveSelectionBackground); font-size: 0.7em; font-weight: 700;
+}
+.ficon .ci { font-size: 20px; }
+body.icons .ficon .badge { display: none; }
+.finfo { flex: 1; min-width: 0; }
+.fname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fdetail { color: var(--vscode-descriptionForeground); font-size: 0.88em; }
+.factions { display: flex; gap: 4px; flex-wrap: wrap; }
+.filecard .mstate { flex-basis: 100%; margin-top: 0; }
+.player { margin-top: 4px; flex-basis: 100%; }
+.player audio { width: 100%; max-width: 420px; }
+.player video { max-width: 100%; max-height: 240px; display: block; border-radius: 6px; }
+.player .note { color: var(--vscode-descriptionForeground); margin-right: 6px; }
+.media.image .player { margin-top: 4px; }
+/* a clip plays over its own picture; clicks go through to the picture (the viewer) */
+.pic.clip { position: relative; }
+.player.clipplayer { position: absolute; inset: 0; margin: 0; pointer-events: none; }
+.player.clipplayer video { width: 100%; height: 100%; max-height: none; object-fit: cover; border-radius: inherit; }

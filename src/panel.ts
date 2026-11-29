@@ -6,6 +6,10 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import type { Avatars } from "./avatars";
+import { codiconFile, mediaRoots, type MediaService } from "./mediahost";
+import { attachmentFact, Outbox } from "./media";
+import { MEDIA_TYPES, PanelMedia, type MediaFromWebview } from "./panelmedia";
+import * as fs from "node:fs";
 import type { Client } from "./client";
 import { applyOps } from "./diff";
 import type { Highlighter } from "./highlight";
@@ -29,7 +33,8 @@ type FromWebview =
   | { type: "copy"; text: string }
   | { type: "insert"; text: string }
   | { type: "link"; url: string }
-  | { type: "avatar"; key: string };
+  | { type: "avatar"; key: string }
+  | MediaFromWebview;
 
 /** Only web links open, and only after the person said so. */
 export function openableLink(url: string): vscode.Uri | undefined {
@@ -64,7 +69,12 @@ export interface PanelHost {
   /** The selected message of a panel changed (context keys). */
   contextsChanged(): void;
   highlighter: Highlighter;
+  media: MediaService;
+  /** The viewer tab of a chat (one per chat, reused) shows attachment `att`. */
+  openViewer(chat: number, att: number): void;
   log(line: string): void;
+  /** Bumped at every reattach to an engine that may be another profile (the page drops its caches). */
+  epoch: number;
 }
 
 /**
@@ -72,8 +82,12 @@ export interface PanelHost {
  * panel keeps the chat's rows from the engine's diffs, and a tab shown again gets them whole
  * (`init`); the page keeps the composer's draft in its webview state.
  */
+/** The most answers kept for a page that is not ready. */
+export const MAX_QUEUED = 64;
+
 export class ChatPanel {
   readonly panel: vscode.WebviewPanel;
+  readonly media: PanelMedia;
   /** The page said `ready` and has not been hidden since. */
   private ready = false;
   private loaded = false;
@@ -87,9 +101,11 @@ export class ChatPanel {
   private paging: Paging = { hasOlder: false, hasNewer: false, loading: false };
   private closedReason?: string;
   /** Answers for a page that is not ready (state is sent whole at `ready`). */
-  private queued: unknown[] = [];
+  private readonly outbox = new Outbox(MAX_QUEUED);
   private loadingOlder = false;
   private disposed = false;
+  /** Set by `dispose(true)`: the close of this tab says nothing to the engine. */
+  private silent = false;
   /** The message the page has selected (the page tells; its actions come from our rows). */
   selected: number | null = null;
 
@@ -97,17 +113,27 @@ export class ChatPanel {
     readonly chat: number,
     private readonly host: PanelHost,
     onDispose: () => void,
+    column: vscode.ViewColumn = vscode.ViewColumn.Active,
   ) {
     const row = host.client()?.chat(chat);
     this.panel = vscode.window.createWebviewPanel(
       "kourier.chat",
       row?.title || "Chat",
-      { viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
+      { viewColumn: column, preserveFocus: false },
       {
         enableScripts: true,
-        localResourceRoots: [vscode.Uri.joinPath(host.extensionUri, "media")],
+        localResourceRoots: mediaRoots(host.extensionUri, host.client()),
       },
     );
+    this.media = new PanelMedia(chat, {
+      service: host.media,
+      client: () => host.client(),
+      post: (m) => this.post(m),
+      webviewUri: (file) => this.panel.webview.asWebviewUri(vscode.Uri.file(file)).toString(),
+      openViewer: (c, a) => host.openViewer(c, a),
+      fact: (a) => attachmentFact(this.rows, a),
+      log: (l) => host.log(l),
+    });
     if (row) this.panel.iconPath = host.tree.icon(row);
     this.panel.webview.html = this.html();
     this.panel.webview.onDidReceiveMessage((m: FromWebview) => this.onMessage(m));
@@ -115,14 +141,16 @@ export class ChatPanel {
       // A hidden webview is gone; shown again, its page loads anew and says `ready`.
       if (!this.panel.visible) {
         this.ready = false;
+        this.media.pageGone();
         this.setSelected(null);
       }
       host.viewStateChanged();
     });
     this.panel.onDidDispose(() => {
       this.disposed = true;
+      this.media.dispose();
       this.selected = null;
-      host.client()?.close(chat);
+      if (!this.silent) host.client()?.close(chat);
       onDispose();
       host.viewStateChanged();
     });
@@ -141,7 +169,12 @@ export class ChatPanel {
     this.panel.reveal(undefined, false);
   }
 
-  dispose(): void {
+  /**
+   * Closes the tab. `forNewEngine`: its chat id belongs to an engine that is gone, so no `chat.close`
+   * may reach the engine that is current now (its ids are another profile's).
+   */
+  dispose(forNewEngine = false): void {
+    this.silent = forNewEngine;
     this.panel.dispose();
   }
 
@@ -357,6 +390,13 @@ export class ChatPanel {
     if (this.ready) this.panel.webview.postMessage({ type: "header", header: h });
   }
 
+  /** A new engine: the media queue and the copies of the old one are void (`load` reloads the rows). */
+  engineReset(): void {
+    this.media.reset();
+    this.rows = [];
+    this.loaded = false;
+  }
+
   /** The engine is gone: the tab stays, the composer goes quiet. */
   onClosed(reason: string): void {
     this.closedReason = reason;
@@ -368,7 +408,7 @@ export class ChatPanel {
     if (!this.ready || this.disposed) return;
     const w = this.panel.webview;
     if (this.loaded) {
-      w.postMessage({ type: "init", chat: this.chat, header: this.header, rows: this.rows, paging: this.paging });
+      w.postMessage({ type: "init", epoch: this.host.epoch, chat: this.chat, header: this.header, rows: this.rows, paging: this.paging });
       this.highlight(this.rows);
     }
     if (this.closedReason !== undefined) w.postMessage({ type: "closed", reason: this.closedReason });
@@ -383,22 +423,22 @@ export class ChatPanel {
   /** An answer to the page (sent, sendFailed, avatar): kept until it is ready. */
   private post(m: unknown): void {
     if (this.disposed) return;
-    if (!this.ready) {
-      this.queued.push(m);
-      return;
-    }
-    this.panel.webview.postMessage(m);
+    // answers for a page that is gone are void (the next page asks again after `ready`); the rest is kept, capped
+    if (this.outbox.put(m, this.ready) === "send") this.panel.webview.postMessage(m);
   }
 
   private async onMessage(m: FromWebview): Promise<void> {
     const client = this.host.client();
+    if (MEDIA_TYPES.has(m.type)) {
+      await this.media.onMessage(m as MediaFromWebview);
+      return;
+    }
     switch (m.type) {
       case "ready":
         this.ready = true;
         this.setSelected(null);
         this.sendState();
-        for (const q of this.queued) this.panel.webview.postMessage(q);
-        this.queued = [];
+        for (const q of this.outbox.drain()) this.panel.webview.postMessage(q);
         break;
       case "send": {
         if (!client) return;
@@ -515,9 +555,11 @@ export class ChatPanel {
     const webview = this.panel.webview;
     const nonce = randomBytes(16).toString("base64");
     const media = (f: string) => webview.asWebviewUri(vscode.Uri.joinPath(this.host.extensionUri, "media", f));
+    const font = fs.existsSync(codiconFile()) ? webview.asWebviewUri(vscode.Uri.file(codiconFile())).toString() : "";
     const csp = [
       "default-src 'none'",
       `img-src data: ${webview.cspSource}`,
+      `media-src ${webview.cspSource}`,
       `style-src ${webview.cspSource}`,
       `font-src ${webview.cspSource}`,
       `script-src 'nonce-${nonce}'`,
@@ -528,10 +570,11 @@ export class ChatPanel {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="${media("codicons.css")}">
 <link rel="stylesheet" href="${media("chat.css")}">
 <title>Chat</title>
 </head>
-<body>
+<body data-codicon="${font}">
 <header id="head" role="banner"><div id="title"></div><div id="subtitle"></div></header>
 <main id="log" role="log" aria-live="polite" tabindex="0"></main>
 <footer id="comp">
@@ -544,6 +587,9 @@ export class ChatPanel {
   </div>
 </footer>
 <script nonce="${nonce}" src="${media("logic.js")}"></script>
+<script nonce="${nonce}" src="${media("mediacore.js")}"></script>
+<script nonce="${nonce}" src="${media("icons.js")}"></script>
+<script nonce="${nonce}" src="${media("chatmedia.js")}"></script>
 <script nonce="${nonce}" src="${media("chat.js")}"></script>
 </body>
 </html>`;

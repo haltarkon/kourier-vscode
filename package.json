@@ -232,6 +232,31 @@
         "command": "kourier.sendTerminalOutputToChat",
         "title": "Send Last Command's Output to Chat…",
         "category": "Kourier"
+      },
+      {
+        "command": "kourier.saveAs",
+        "title": "Save As…",
+        "category": "Kourier"
+      },
+      {
+        "command": "kourier.saveToWorkspace",
+        "title": "Save to Workspace",
+        "category": "Kourier"
+      },
+      {
+        "command": "kourier.openWithSystemApp",
+        "title": "Open with the System App",
+        "category": "Kourier"
+      },
+      {
+        "command": "kourier.openViewer",
+        "title": "Open in Viewer",
+        "category": "Kourier"
+      },
+      {
+        "command": "kourier.test.showText",
+        "title": "Test: Show Sample Text File",
+        "category": "Kourier"
       }
     ],
     "menus": {
@@ -339,6 +364,26 @@
         {
           "command": "kourier.sendTerminalOutputToChat",
           "when": "kourier.state == connected && !kourier.noAccounts"
+        },
+        {
+          "command": "kourier.saveAs",
+          "when": "false"
+        },
+        {
+          "command": "kourier.saveToWorkspace",
+          "when": "false"
+        },
+        {
+          "command": "kourier.openWithSystemApp",
+          "when": "false"
+        },
+        {
+          "command": "kourier.openViewer",
+          "when": "false"
+        },
+        {
+          "command": "kourier.test.showText",
+          "when": "kourier.testHooks"
         }
       ],
       "view/title": [
@@ -403,6 +448,26 @@
           "command": "kourier.openCodeAsFile",
           "when": "webviewId == 'kourier.chat' && webviewSection == 'code'",
           "group": "1_code@3"
+        },
+        {
+          "command": "kourier.saveAs",
+          "when": "webviewId == 'kourier.chat' && kourierMedia",
+          "group": "4_media@1"
+        },
+        {
+          "command": "kourier.saveToWorkspace",
+          "when": "webviewId == 'kourier.chat' && kourierMedia",
+          "group": "4_media@2"
+        },
+        {
+          "command": "kourier.openWithSystemApp",
+          "when": "webviewId == 'kourier.chat' && kourierMedia",
+          "group": "4_media@3"
+        },
+        {
+          "command": "kourier.openViewer",
+          "when": "webviewId == 'kourier.chat' && kourierVisual",
+          "group": "4_media@4"
         }
       ],
       "editor/context": [

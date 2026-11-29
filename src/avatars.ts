@@ -3,6 +3,7 @@
 // each picture is written once as a small SVG (the photo clipped to a circle, or a monogram)
 // into a private directory on the runtime tmpfs that this window removes when it closes.
 
+import { dataUrl } from "./media";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -39,11 +40,14 @@ export function monogramSvg(title: string, seed: number): string {
   );
 }
 
-export function photoSvg(mime: string, data: string): string {
+/** The avatar file for engine bytes: only an allow-listed picture type (see `dataUrl`) becomes one. */
+export function photoSvg(mime: string, data: string): string | undefined {
+  const href = dataUrl(mime, data);
+  if (!href) return undefined;
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">` +
     `<defs><clipPath id="c"><circle cx="16" cy="16" r="16"/></clipPath></defs>` +
-    `<image href="data:${mime};base64,${data}" width="32" height="32" clip-path="url(#c)" ` +
+    `<image href="${href}" width="32" height="32" clip-path="url(#c)" ` +
     `preserveAspectRatio="xMidYMid slice"/></svg>`
   );
 }
@@ -51,6 +55,8 @@ export function photoSvg(mime: string, data: string): string {
 export class Avatars {
   private readonly dir: string;
   private written = new Map<string, vscode.Uri>();
+  /** Bumped by `reset`: a new engine may give the same key another picture (files are named by it). */
+  private epoch = 0;
 
   constructor(private readonly client: () => Client | undefined) {
     const base = path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), "kourier-vscode");
@@ -62,7 +68,7 @@ export class Avatars {
   private write(name: string, svg: string): vscode.Uri {
     const known = this.written.get(name);
     if (known) return known;
-    const file = path.join(this.dir, name + ".svg");
+    const file = path.join(this.dir, `e${this.epoch}-${name}.svg`);
     fs.writeFileSync(file, svg, { mode: 0o600 });
     const uri = vscode.Uri.file(file);
     this.written.set(name, uri);
@@ -90,13 +96,20 @@ export class Avatars {
     if (known) return known;
     const pic = await this.client()?.avatar(key);
     if (!pic) return undefined;
-    return this.write(name, photoSvg(pic.mime, pic.data));
+    const svg = photoSvg(pic.mime, pic.data);
+    return svg ? this.write(name, svg) : undefined;
   }
 
   /** A data: URL of the picture of `key` for a webview, or undefined. */
   async dataUrl(key: string): Promise<string | undefined> {
     const pic = await this.client()?.avatar(key);
-    return pic ? `data:${pic.mime};base64,${pic.data}` : undefined;
+    return pic ? dataUrl(pic.mime, pic.data) : undefined;
+  }
+
+  /** A new engine (possibly a new profile): the written pictures are not its. */
+  reset(): void {
+    this.epoch++;
+    this.written.clear();
   }
 
   dispose(): void {

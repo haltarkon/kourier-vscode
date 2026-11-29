@@ -9,6 +9,16 @@ import {
   type Account,
   type AccountsChanged,
   type AvatarResult,
+  type ChatMediaParams,
+  type ChatMediaResult,
+  type FactsResult,
+  type MediaCursor,
+  type OpenResult,
+  type SaveParams,
+  type SaveResult,
+  type ThumbParams,
+  type ThumbResult,
+  type ThumbVariant,
   type ChatDiff,
   type ChatHeaderEvent,
   type ChatNotice,
@@ -27,6 +37,9 @@ import {
   type SendParams,
   type HelloResult,
   type LinkNetwork,
+  type LoginAcceptParams,
+  type LoginAcceptResult,
+  type LoginSwitchFlowParams,
   type LoginValue,
   type LoginView,
   type LoginViewEvent,
@@ -35,6 +48,11 @@ import {
   Methods,
   PROTOCOL,
 } from "./wire";
+
+/** The `engine.closing` reason of an engine that replaces itself on the same socket. */
+export function isRestartReason(reason: string): boolean {
+  return reason === "restart";
+}
 
 export interface ClientEvents {
   chats: [];
@@ -57,6 +75,8 @@ export class Client extends EventEmitter<ClientEvents> {
   private avatars = new Map<string, Promise<AvatarResult | undefined>>();
   private lastFocus = "";
   private closeReason?: string;
+  /** The engine said it restarts (`engine.closing`, reason `restart`): the window reattaches. */
+  private restart = false;
   /**
    * Notifications that came during `start`: the engine writes an answer and the notifications
    * after it back to back, so they can be handed out before `start` goes on; they are replayed
@@ -68,6 +88,11 @@ export class Client extends EventEmitter<ClientEvents> {
     super();
     conn.on("notification", (method: string, params: unknown) => this.onNote(method, params));
     conn.on("close", (reason?: string) => this.emit("closed", this.closeReason ?? reason ?? "closed"));
+  }
+
+  /** The connection ended because the engine replaces itself on the same socket (not a stop). */
+  get restarting(): boolean {
+    return this.restart;
   }
 
   get closed(): boolean {
@@ -172,6 +197,49 @@ export class Client extends EventEmitter<ClientEvents> {
     return p;
   }
 
+  // ---- media (protocol 2) ----
+
+  /** A thumbnail, a still, the blurhash or an animated sticker's own bytes (base64). */
+  mediaThumb(attachment: number, rev: string, variant: ThumbVariant, edge: number): Promise<ThumbResult> {
+    const params: ThumbParams = { attachment, rev, variant, edge };
+    return this.conn.request<ThumbResult>(Methods.mediaThumb, params);
+  }
+
+  /** The name Save As offers. */
+  mediaFacts(attachment: number): Promise<FactsResult> {
+    return this.conn.request<FactsResult>(Methods.mediaFacts, { attachment });
+  }
+
+  /** The core's tmpfs copy (its path lies inside `hello.mediaDir`). */
+  mediaOpen(attachment: number): Promise<OpenResult> {
+    return this.conn.request<OpenResult>(Methods.mediaOpen, { attachment });
+  }
+
+  mediaClose(attachment: number): Promise<unknown> {
+    return this.conn.request(Methods.mediaClose, { attachment });
+  }
+
+  /** Download (also: ask the phone to upload it again); progress comes as `chat.diff`. */
+  mediaDownload(attachment: number): Promise<unknown> {
+    return this.conn.request(Methods.mediaDownload, { attachment });
+  }
+
+  /** The core writes the file: the extension never holds the bytes. */
+  mediaSave(attachment: number, dir: string, name: string, replace: boolean): Promise<SaveResult> {
+    const params: SaveParams = { attachment, dir, name, replace };
+    return this.conn.request<SaveResult>(Methods.mediaSave, params);
+  }
+
+  /** Cancels an upload in progress. */
+  messageCancel(message: number): Promise<unknown> {
+    return this.conn.request(Methods.messageCancel, { message });
+  }
+
+  chatMedia(chat: number, kind: "visual" | "files", before: MediaCursor | null, limit: number): Promise<ChatMediaResult> {
+    const params: ChatMediaParams = { chat, kind, before, limit };
+    return this.conn.request<ChatMediaResult>(Methods.chatMedia, params);
+  }
+
   /** The networks this engine can link an account of (none: nothing to offer). */
   get networks(): LinkNetwork[] {
     return this.hello?.networks ?? [];
@@ -188,6 +256,21 @@ export class Client extends EventEmitter<ClientEvents> {
   /** The values of the page's input fields. */
   loginSubmit(values: LoginValue[]): Promise<unknown> {
     return this.conn.request(Methods.loginSubmit, { values });
+  }
+
+  /**
+   * Accepts the warning `loginStart` answered (page kind `risk`): the link starts (`restarting`
+   * false, `view` its first page), or the engine restarts to turn the network on.
+   */
+  loginAccept(network: string, force = false): Promise<LoginAcceptResult> {
+    const params: LoginAcceptParams = { network, force };
+    return this.conn.request<LoginAcceptResult>(Methods.loginAccept, params);
+  }
+
+  /** Switches the running link to the page's other flow (`otherFlow`: `pair-code` or `qr`). */
+  loginSwitchFlow(flow: string): Promise<unknown> {
+    const params: LoginSwitchFlowParams = { flow };
+    return this.conn.request(Methods.loginSwitchFlow, params);
   }
 
   /** Cancels this window's link (nothing happens when it has none). */
@@ -232,7 +315,10 @@ export class Client extends EventEmitter<ClientEvents> {
         this.emit("loginView", (params as LoginViewEvent).view);
         break;
       case Methods.engineClosing:
-        this.closeReason = `the engine stopped (${(params as EngineClosing).reason})`;
+        this.restart = isRestartReason((params as EngineClosing).reason);
+        this.closeReason = this.restart
+          ? "the engine is restarting"
+          : `the engine stopped (${(params as EngineClosing).reason})`;
         break;
     }
   }

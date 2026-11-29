@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type LinkClient, LinkFlow, type LinkPage, pageOf, pickNetwork } from "../src/linkflow";
+import { type LinkClient, LinkFlow, type LinkPage, networkItems, pageOf, pickNetwork } from "../src/linkflow";
 import { RpcError } from "../src/rpc";
-import { type Account, type ChatRow, ErrorCode, type LinkNetwork, type LoginValue, type LoginView } from "../src/wire";
+import { type Account, type LoginAcceptResult, type ChatRow, ErrorCode, type LinkNetwork, type LoginValue, type LoginView } from "../src/wire";
 
 const tick = () => new Promise((r) => setImmediate(r));
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -26,18 +26,35 @@ function view(kind: string, more: Partial<LoginView> = {}): LoginView {
     error: "",
     retry: false,
     leave: "",
+    otherFlow: "",
+    otherFlowLabel: "",
+    paragraphs: [],
+    confirm: "",
+    accept: "",
+    cancel: "",
+    acceptHint: "",
+    restartNote: "",
     ...more,
   };
 }
 
-const SIGNAL: LinkNetwork = { network: "Signal", name: "Signal" };
+const net = (network: string, name: string, more: Partial<LinkNetwork> = {}): LinkNetwork => ({
+  network,
+  name,
+  on: true,
+  experimental: false,
+  asksFirst: false,
+  description: "",
+  ...more,
+});
+const SIGNAL = net("Signal", "Signal");
 const account = (id: number) => ({ id }) as Account;
 const chat = (id: number, acc: number) => ({ id, account: acc }) as ChatRow;
 
 class FakeClient implements LinkClient {
   accounts: Account[] = [account(1)];
   chats: ChatRow[] = [chat(10, 1)];
-  networks: LinkNetwork[] = [{ network: "Fake", name: "Test Network" }, SIGNAL];
+  networks: LinkNetwork[] = [net("Fake", "Test Network"), SIGNAL];
   started: string[] = [];
   submitted: LoginValue[][] = [];
   cancels = 0;
@@ -56,9 +73,23 @@ class FakeClient implements LinkClient {
     this.cancels++;
     return Promise.resolve({});
   }
+  accepted: string[] = [];
+  forced: boolean[] = [];
+  switched: string[] = [];
+  onAccept: (network: string) => Promise<LoginAcceptResult> = async () => ({ restarting: false, view: view("waiting"), busy: null });
+  loginAccept(network: string, force?: boolean): Promise<LoginAcceptResult> {
+    this.accepted.push(network);
+    this.forced.push(force === true);
+    return this.onAccept(network);
+  }
+  loginSwitchFlow(flow: string): Promise<unknown> {
+    this.switched.push(flow);
+    return Promise.resolve({});
+  }
 }
 
-function harness(client: FakeClient | undefined, settleMs = 20) {
+function harness(client: FakeClient | undefined, settleMs = 20, network?: string) {
+  const restarts: string[] = [];
   const shown: LinkPage[] = [];
   const titles: string[] = [];
   let closes = 0;
@@ -70,9 +101,11 @@ function harness(client: FakeClient | undefined, settleMs = 20) {
       title: (t) => titles.push(t),
       close: () => closes++,
       log: () => undefined,
+      restarting: (n) => restarts.push(n),
     },
     {
       settleMs,
+      network,
       connect: async () => {
         current = client;
       },
@@ -80,6 +113,7 @@ function harness(client: FakeClient | undefined, settleMs = 20) {
   );
   return {
     flow,
+    restarts,
     shown,
     titles,
     last: () => shown[shown.length - 1],
@@ -89,8 +123,8 @@ function harness(client: FakeClient | undefined, settleMs = 20) {
 }
 
 test("Signal is linked when the engine offers it, else the first network offered", () => {
-  assert.equal(pickNetwork([{ network: "Fake", name: "F" }, SIGNAL]), SIGNAL);
-  assert.equal(pickNetwork([{ network: "Fake", name: "F" }])?.network, "Fake");
+  assert.equal(pickNetwork([net("Fake", "F"), SIGNAL]), SIGNAL);
+  assert.equal(pickNetwork([net("Fake", "F")])?.network, "Fake");
   assert.equal(pickNetwork([]), undefined);
 });
 
@@ -247,4 +281,317 @@ test("Try Again without a connection connects first", async () => {
   await h.flow.start();
   assert.deepEqual(c.started, ["Signal"]);
   assert.equal(h.last().kind, "input");
+});
+
+const WA = net("WhatsApp", "WhatsApp", { on: false, experimental: true, asksFirst: true, description: "Off \u00b7 experimental" });
+const risk = (more: Partial<LoginView> = {}) =>
+  view("risk", {
+    network: "WhatsApp",
+    title: "Before You Link",
+    paragraphs: ["First.", "Second."],
+    confirm: "I understand",
+    accept: "Turn On and Restart",
+    cancel: "Cancel",
+    acceptHint: "Tick the box first.",
+    restartNote: "Kourier restarts.",
+    ...more,
+  });
+
+test("the Add Account rows carry the network's own quiet line", () => {
+  assert.deepEqual(networkItems([SIGNAL, WA]), [
+    { network: "Signal", label: "Signal", description: "" },
+    { network: "WhatsApp", label: "WhatsApp", description: "Off \u00b7 experimental" },
+  ]);
+});
+
+test("a network that asks first shows the risk page and starts no link", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, WA];
+  c.onStart = async () => risk();
+  const h = harness(c, 20, "WhatsApp");
+  await h.flow.start();
+  const p = h.last();
+  assert.equal(p.kind, "risk");
+  assert.deepEqual(p.paragraphs, ["First.", "Second."]);
+  assert.equal(p.confirm, "I understand");
+  assert.equal(p.acceptHint, "Tick the box first.");
+  assert.equal(p.restartNote, "Kourier restarts.");
+  assert.equal(h.flow.running, false);
+  assert.deepEqual(c.started, ["WhatsApp"]);
+  assert.deepEqual(c.accepted, []);
+  h.flow.cancel();
+  assert.equal(c.cancels, 0);
+  assert.equal(h.closes(), 1);
+});
+
+test("accept while the network is on starts the link", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, net("WhatsApp", "WhatsApp", { asksFirst: true })];
+  c.onStart = async () => risk({ accept: "Continue", restartNote: "" });
+  const h = harness(c, 20, "WhatsApp");
+  await h.flow.start();
+  await h.flow.accept(true);
+  assert.deepEqual(c.accepted, ["WhatsApp"]);
+  assert.equal(h.flow.running, true);
+  assert.equal(h.last().kind, "waiting");
+  assert.deepEqual(h.restarts, []);
+});
+
+const BUSY = { title: "Restart Kourier?", question: "A history transfer still runs. <b>x</b>", restart: "Restart", cancel: "Cancel" };
+
+test("a busy engine asks before the restart: Restart Anyway sends the forced accept (plain text only)", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, WA];
+  let forced = false;
+  c.onAccept = async () => (forced ? { restarting: true, view: null, busy: null } : { restarting: false, view: null, busy: BUSY });
+  const h = harness(c, 20, "WhatsApp");
+  c.onStart = async () => risk();
+  await h.flow.start();
+  await h.flow.accept(true);
+  const p = h.last();
+  assert.equal(p.kind, "restart-ask");
+  assert.equal(p.title, "Restart Kourier?");
+  assert.deepEqual(p.ask, { question: BUSY.question, restart: "Restart", cancel: "Cancel" });
+  assert.deepEqual(c.forced, [false]);
+  assert.deepEqual(h.restarts, [], "nothing restarts yet");
+  assert.equal(h.flow.waitingForRestart, false);
+  forced = true;
+  await h.flow.forceRestart();
+  assert.deepEqual(c.accepted, ["WhatsApp", "WhatsApp"]);
+  assert.deepEqual(c.forced, [false, true]);
+  assert.equal(h.last().kind, "restarting");
+  assert.deepEqual(h.restarts, ["WhatsApp"]);
+  assert.equal(h.flow.waitingForRestart, true);
+});
+
+test("Cancel on the busy question sends nothing and leaves the warning page", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, WA];
+  c.onStart = async () => risk();
+  c.onAccept = async () => ({ restarting: false, view: null, busy: BUSY });
+  const h = harness(c, 20, "WhatsApp");
+  await h.flow.start();
+  await h.flow.accept(true);
+  h.flow.declineRestart();
+  assert.deepEqual(c.accepted, ["WhatsApp"], "no second accept");
+  assert.equal(c.cancels, 0);
+  assert.equal(h.closes(), 1);
+  assert.deepEqual(h.restarts, []);
+  // the buttons do nothing on any other page
+  const h2 = harness(c, 20, "WhatsApp");
+  await h2.flow.start();
+  await h2.flow.forceRestart();
+  assert.deepEqual(c.accepted, ["WhatsApp"], "forceRestart only on the question");
+});
+
+test("accept while off shows the restart line and tells the host; resume accepts again by itself", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, WA];
+  let on = false;
+  c.onStart = async () => (on ? risk({ accept: "Continue", restartNote: "" }) : risk());
+  c.onAccept = async () => (on ? { restarting: false, view: view("waiting"), busy: null } : { restarting: true, view: null, busy: null });
+  const h = harness(c, 20, "WhatsApp");
+  await h.flow.start();
+  await h.flow.accept(true);
+  assert.equal(h.last().kind, "restarting");
+  assert.deepEqual(h.restarts, ["WhatsApp"]);
+  assert.equal(h.flow.waitingForRestart, true);
+  // the closing of the connection must not turn the line into "not connected"
+  h.flow.onClosed("the engine is restarting", true);
+  assert.equal(h.last().kind, "restarting");
+  on = true;
+  await h.flow.resume();
+  assert.deepEqual(c.started, ["WhatsApp", "WhatsApp"]);
+  assert.deepEqual(c.accepted, ["WhatsApp", "WhatsApp"]);
+  assert.equal(h.last().kind, "waiting");
+  assert.equal(h.flow.waitingForRestart, false);
+});
+
+test("resume does nothing for a tab that did not press Accept, or one that was closed", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, WA];
+  c.onStart = async () => risk();
+  const h = harness(c, 20, "WhatsApp");
+  await h.flow.start();
+  await h.flow.resume();
+  assert.equal(c.started.length, 1);
+  c.onAccept = async () => ({ restarting: true, view: null, busy: null });
+  await h.flow.accept(true);
+  h.flow.disposed();
+  await h.flow.resume();
+  assert.equal(c.started.length, 1);
+});
+
+test("resume shows the warning again when the network is still off (no loop)", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, WA];
+  c.onStart = async () => risk();
+  c.onAccept = async () => ({ restarting: true, view: null, busy: null });
+  const h = harness(c, 20, "WhatsApp");
+  await h.flow.start();
+  await h.flow.accept(true);
+  await h.flow.resume();
+  assert.equal(h.last().kind, "risk");
+  assert.equal(c.accepted.length, 1);
+});
+
+test("an accept the engine refuses becomes a page with a way back", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, WA];
+  c.onStart = async () => risk();
+  c.onAccept = async () => {
+    throw new RpcError(ErrorCode.loginBusy, "busy", "login.accept");
+  };
+  const h = harness(c, 20, "WhatsApp");
+  await h.flow.start();
+  await h.flow.accept(true);
+  assert.equal(h.last().title, "Another Window Is Linking");
+});
+
+test("the page's other flow is switched on the engine", async () => {
+  const c = new FakeClient();
+  c.onStart = async () => view("qr", { qr: "x", otherFlow: "pair-code", otherFlowLabel: "Link with Phone Number Instead" });
+  const h = harness(c);
+  await h.flow.start();
+  assert.equal(h.last().otherFlow, "pair-code");
+  assert.equal(h.last().otherFlowLabel, "Link with Phone Number Instead");
+  await h.flow.switchFlow();
+  assert.deepEqual(c.switched, ["pair-code"]);
+});
+
+test("accept without the tick (or on a page that is not the warning) does nothing", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, WA];
+  c.onStart = async () => risk();
+  const h = harness(c, 20, "WhatsApp");
+  await h.flow.start();
+  await h.flow.accept(); // no tick
+  assert.deepEqual(c.accepted, []);
+  const c2 = new FakeClient();
+  c2.onStart = async () => view("waiting");
+  const h2 = harness(c2);
+  await h2.flow.start();
+  await h2.flow.accept(true); // not the warning page
+  assert.deepEqual(c2.accepted, []);
+});
+
+test("a failed reattach gives the waiting tab a page with Try Again", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, WA];
+  c.onStart = async () => risk();
+  c.onAccept = async () => ({ restarting: true, view: null, busy: null });
+  const h = harness(c, 20, "WhatsApp");
+  await h.flow.start();
+  await h.flow.accept(true);
+  assert.equal(h.last().kind, "restarting");
+  h.flow.restartFailed("no engine");
+  assert.equal(h.last().retry, true);
+  assert.match(h.last().hint, /no engine/);
+  assert.equal(h.flow.waitingForRestart, false);
+  // a tab that was not waiting is left alone
+  const h2 = harness(new FakeClient());
+  h2.flow.restartFailed("x");
+  assert.equal(h2.shown.length, 0);
+});
+
+test("a restart another window asked: this tab's warning waits for the reattach and asks login.start again (never the stale accept)", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, WA];
+  // the fresh warning of the new engine asks for no restart: an auto-accepting resume would accept it at once
+  c.onStart = async () => (c.started.length > 1 ? risk({ restartNote: "" }) : risk());
+  const h = harness(c, 20, "WhatsApp");
+  await h.flow.start();
+  assert.equal(c.started.length, 1);
+  h.flow.onClosed("the engine is restarting", true);
+  assert.equal(h.last().kind, "restarting");
+  assert.equal(h.flow.waitingForRestart, true);
+  // the stale page's button does nothing now
+  await h.flow.accept(true);
+  assert.deepEqual(c.accepted, [], "no stale accept");
+  await h.flow.resume();
+  assert.equal(c.started.length, 2, "login.start asked again for its network");
+  assert.deepEqual(c.started, ["WhatsApp", "WhatsApp"]);
+  assert.deepEqual(c.accepted, [], "the fresh warning is NOT accepted on the person's behalf");
+  assert.equal(h.last().kind, "risk");
+  assert.equal(h.last().busy, false);
+  assert.equal(h.flow.waitingForRestart, false);
+});
+
+test("a restart-ask page in a window whose engine another window restarts asks login.start again, never a forced accept", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, WA];
+  c.onStart = async () => risk();
+  c.onAccept = async () => ({ restarting: false, view: null, busy: BUSY });
+  const h = harness(c, 20, "WhatsApp");
+  await h.flow.start();
+  await h.flow.accept(true);
+  assert.equal(h.last().kind, "restart-ask");
+  assert.deepEqual(c.forced, [false]);
+  h.flow.onClosed("the engine is restarting", true);
+  assert.equal(h.last().kind, "restarting");
+  await h.flow.forceRestart(); // the stale Restart button
+  assert.deepEqual(c.forced, [false], "the stale forced accept is never sent");
+  await h.flow.resume();
+  assert.deepEqual(c.started, ["WhatsApp", "WhatsApp"]);
+  assert.deepEqual(c.accepted, ["WhatsApp"], "only the first accept: no new one after the reattach");
+  assert.equal(h.last().kind, "risk");
+});
+
+test("L9: an empty account list right after a hello is unknown: the tab waits (bounded) for the first accounts.changed", async () => {
+  const c = new FakeClient();
+  c.accounts = [];
+  c.chats = [];
+  c.onStart = async () => view("waiting");
+  const h = harness(c);
+  const started = h.flow.start();
+  await tick();
+  assert.equal(c.started.length, 0, "login.start waits for the account list");
+  // the engine's accounts arrive (the hello of a new engine was empty)
+  c.accounts = [account(1)];
+  c.chats = [chat(10, 1)];
+  h.flow.onAccounts();
+  await started;
+  assert.equal(c.started.length, 1);
+  // the link ends: nothing new beside account 1, so the tab must NOT close as if account 1 were the new one
+  h.flow.onView(view("done"));
+  h.flow.onView(null);
+  h.flow.onAccounts();
+  h.flow.onChats();
+  await wait(60);
+  assert.equal(h.closes(), 0, "account 1 was there before the link");
+  c.accounts = [account(1), account(2)];
+  c.chats = [chat(10, 1), chat(11, 2)];
+  h.flow.onAccounts();
+  assert.equal(h.closes(), 1, "the really new account closes it");
+});
+
+test("L9: with no accounts.changed the wait is bounded and the link starts", async () => {
+  const c = new FakeClient();
+  c.accounts = [];
+  c.onStart = async () => view("waiting");
+  const flow = new LinkFlow(() => c, { show: () => undefined, title: () => undefined, close: () => undefined, log: () => undefined }, { accountsWaitMs: 30 });
+  const t0 = Date.now();
+  await flow.start();
+  assert.equal(c.started.length, 1);
+  assert.ok(Date.now() - t0 >= 25, "it waited");
+  assert.ok(Date.now() - t0 < 1000, "but not long");
+});
+
+test("an engine.closing restart while this tab's own accept is in flight leaves its page alone (L8)", async () => {
+  const c = new FakeClient();
+  c.networks = [SIGNAL, WA];
+  c.onStart = async () => risk();
+  let answer!: (r: LoginAcceptResult) => void;
+  c.onAccept = () => new Promise((r) => (answer = r));
+  const h = harness(c, 20, "WhatsApp");
+  await h.flow.start();
+  const accepting = h.flow.accept(true);
+  await new Promise((r) => setImmediate(r));
+  h.flow.onClosed("the engine is restarting", true);
+  assert.notEqual(h.last().title, "Kourier Restarted", "not the other-window page");
+  assert.equal(h.last().kind, "risk");
+  answer({ restarting: true, view: null, busy: null });
+  await accepting;
+  assert.equal(h.last().kind, "restarting");
+  assert.equal(h.flow.waitingForRestart, true);
 });

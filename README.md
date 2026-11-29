@@ -5,7 +5,7 @@ The chats come from `kourier-engine`, a headless Kourier that every VS Code wind
 user shares over a private socket. It is its own linked device (`--profile vscode`), separate
 from the Kourier app.
 
-Status: X3, dev-friendly (on top of X2, linking). An account is linked from VS Code (Signal, as its own device). The link
+Status: X4b adds media and X4d WhatsApp's link (below); X3, dev-friendly (on top of X2, linking). An account is linked from VS Code (Signal, as its own device). The link
 is checked against the engine's test network only so far: the first run against Signal's real
 servers, on the test account, waits for the user's go.
 
@@ -132,6 +132,68 @@ edit in progress stays). All commands show only while connected with an account;
   lines), `joinDraft` in `media/logic.js`. The VS Code side is `src/sharecmd.ts` and `src/terminal.ts`.
 - **Proof**: `node scripts/check-x3s.mjs <dir for screenshots>` on a hidden run (see below).
 
+## X4b: media
+
+Pictures, albums, GIFs, stickers, voice notes, video and files in the chat tab; a viewer tab; saving; text files as
+read-only editors. All of it comes from the engine's protocol 2 (`media.*`, `chat.media`, `message.cancel`).
+
+- **Timeline.** A picture is a preview at most 240 px tall (a sticker 160), width by aspect, capped by the column: first
+  the blurhash, then the thumbnail at the displayed size x devicePixelRatio rounded up to 240, 480, 720, 960 (never over
+  2048). The extension host fetches thumbnails (never the page), keeps them in an LRU of about 64 MB per (attachment,
+  rev, variant, edge) and posts `data:` URLs; only JPEG, PNG, GIF and WebP may become one. Rows are asked for lazily
+  (IntersectionObserver, 300 px margin), at most 4 `media.thumb` calls in flight per tab, `BUSY` retried with a growing
+  pause. An animated GIF or sticker has its bytes in the page only while it is visible.
+- **Albums** follow the view model's `rows` exactly; the last tile carries "+N" from `total`.
+- **File cards** have a codicon (Breeze key mapped in `media/mediacore.js`), name, detail and state: Download, progress,
+  Retry, "Ask your phone", the engine's note, upload with an X (`message.cancel`). Row changes arrive as `chat.diff`.
+  The icons are VS Code's own font (`out/media/codicon.ttf` of the running VS Code, one more `localResourceRoots` entry,
+  loaded with the FontFace API; our own `media/codicons.css` has only the code points we use). No icon files are copied
+  into this repo. Without the font file the card shows a text badge ("PDF").
+- **Players.** A voice note or audio gets `<audio controls>`, a video `<video controls>`, from the core's tmpfs copy
+  (`media.open`, `asWebviewUri`; `localResourceRoots` includes `hello.mediaDir`). When `canPlayType` or the element's
+  `error` says no, the row offers "Open in system player". The copy is closed (`media.close`) when the player goes or the
+  tab closes; a copy handed to the system player stays open until the tab closes.
+- **Viewer** (`kourier.viewer`, one tab per chat, reused): fit, 100 %, wheel and +/- zoom, drag to pan, Previous / Next
+  through `chat.media` (older / newer), Save As…, Save to Workspace, Open with the System App. A JPEG/PNG/GIF/WebP shows
+  from the tmpfs copy, anything else as `media.thumb` `full` at 2048.
+- **Saving.** Save As… (VS Code's dialog, starting in ~/Downloads) and Save to Workspace (first folder; `EXISTS` asks
+  Replace / Keep both / Cancel) call `media.save`: the core writes the file, the extension never holds the bytes. Both
+  are buttons on a file card and in the viewer, and entries of the right-click menu on a picture or card.
+- **Text-like files** open as a read-only editor (`kourier-file:`), up to 5 MiB, by extension then a NUL-byte check; the
+  copy is closed right after the read.
+- **Open with the system app** asks first ("Open <name> with the system's app?") unless the sender's stated type and the
+  copy's sniffed type are both picture, sound or video.
+- **CSP** of every webview: `img-src data:`, `media-src`, `font-src` (webview source only), nothing else widened.
+- **Pure logic with tests**: `src/media.ts` (LRU, MIME allow-list, queue with BUSY retry, copy refcounts, Keep both, text
+  decision, ask-first rule, viewer strip) and `media/mediacore.js` (sizes, edge steps, album grid, icons, state table).
+- **Proof**: `KOURIER_MEDIA=1 KOURIER_CDP_PORT=9441 scripts/run-hidden.sh`, then `node scripts/check-x4b.mjs <dir>` and
+  `node scripts/check-x4b2.mjs <dir> <a decodable H.264 clip.mp4>` (the page code of a GIF clip, M1, M8, L10 and the
+  hand-off copies); X4d: `scripts/check-x4d.mjs <dir>` (and `--pair` on its own run), `scripts/check-x4d-two.mjs <dir>`
+  (two windows, one engine), `scripts/check-x4d-busy.mjs <dir>` (the busy-restart question, own run with `KOURIER_BUSY=1`).
+- **Test hooks**: ONE gate, `KOURIER_TEST_HOOKS=1` (`scripts/run-hidden.sh` sets it; `KOURIER_TEST_HOOKS=0` there turns it
+  off). Only under it are the hook variables read, all through `src/testhooks.ts`: `KOURIER_OPEN_LOG` (openExternal is
+  stubbed: each call is a line of that file), `KOURIER_TEST_SAVE_AS` (Save As writes into that folder), `KOURIER_CODICON_PATH`
+  (`/nonexistent`: the text badges), `KOURIER_TEST_REATTACH_DELAY_MS`, `KOURIER_TEST_HANDOFF_MS`,
+  `KOURIER_TEST_PAGE_HOLD_MS` / `KOURIER_TEST_PAGE_HOLD_KINDS` (a Link page of those kinds stays on screen: a slow screenshot
+  of the hidden desktop), and the palette command `Kourier: Test: Show Sample Text File`. A unit test fails if any is read
+  without the gate or if a `KOURIER_*` variable is read outside `testhooks.ts`.
+
+## X4d: WhatsApp
+
+- **The row.** Add Account lists WhatsApp with the engine's description ("Off · experimental" while it is off). Telegram
+  and Threema are not offered (the engine keeps them out).
+- **The warning.** Picking WhatsApp opens the Link tab on the `risk` page from the engine: title, paragraphs, the tick,
+  the accept button disabled until ticked, Cancel, the restart note. Plain text only.
+- **Turn On and Restart.** `login.accept` while WhatsApp is off: the engine writes the preference, says `engine.closing`
+  with reason `restart` and replaces itself (same PID, same socket). The extension takes that as a reattach: it connects
+  only (never starts an engine) for about 30 s, then falls back to connect-or-start. After it every window reloads its
+  list and open chats and drops what is keyed on engine ids (thumbnails, copies, avatars). Only the window that pressed
+  the button continues the link (QR page, or the pair code); a warning or busy question open in another window asks
+  `login.start` again after the reattach, never the old accept.
+- **Busy.** When work a restart would cut off is running (a history transfer, an import, an update), the engine answers
+  with a question instead (`busy`); Restart sends the forced accept.
+- `src/reattach.ts` (the reattach decision), `src/linkflow.ts` (the pages), `src/panelmap.ts` (tab bookkeeping).
+
 ## Settings
 
 | Setting | Default | What |
@@ -147,6 +209,8 @@ edit in progress stays). All commands show only while connected with an account;
 |---|---|
 | `src/rpc.ts` | JSON-RPC 2.0 in LSP frames (`Content-Length`), no dependency |
 | `src/wire.ts` | the engine's DTOs, a copy of kourier's `crates/kourier-wire/bindings/kourier-wire.ts` (generated by ts-rs; copy it again when the wire changes) |
+| `src/media.ts`, `src/mediahost.ts`, `src/panelmedia.ts`, `src/viewer.ts` | X4b media: pure rules, the host service (thumbnails, copies, saving, text files), a tab's media half, the viewer tab |
+| `media/mediacore.js`, `chatmedia.js`, `viewer.js`, `icons.js`, `codicons.css` | the pages' media rules and drawing |
 | `src/engine.ts` | find, start (detached) or attach to the engine |
 | `src/client.ts` | hello, the chat list kept by its diffs (notifications that come in the same chunk as an answer of the start are held and applied on top of it), the open chats' events, focus, avatars |
 | `src/diff.ts` | the list ops, the same rules as `ListDiff::apply` |

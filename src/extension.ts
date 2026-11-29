@@ -7,11 +7,16 @@
 import * as vscode from "vscode";
 import { Avatars } from "./avatars";
 import { Client } from "./client";
-import { connectOrStart, defaultSocket } from "./engine";
+import { connectOnce, connectOrStart, defaultSocket } from "./engine";
+import { reattach } from "./reattach";
 import { LinkPanel } from "./link";
-import { pickNetwork } from "./linkflow";
+import { networkItems, pickNetwork, settleRestart } from "./linkflow";
+import { forgetPanel, revealFront } from "./panelmap";
 import { createHighlighter, type Highlighter } from "./highlight";
 import { ChatPanel, type PanelHost } from "./panel";
+import { FILE_SCHEME, MediaService } from "./mediahost";
+import { testHook, testHooksOn } from "./testhooks";
+import { ViewerPanel } from "./viewer";
 import { Quick } from "./quick";
 import * as share from "./sharecmd";
 import { TerminalWatch } from "./terminal";
@@ -25,6 +30,7 @@ let state: Kourier | undefined;
 interface MenuCtx {
   chat?: number;
   message?: number;
+  att?: number;
   code?: string;
   lang?: string;
 }
@@ -46,10 +52,10 @@ class Kourier implements vscode.Disposable, PanelHost {
   readonly tree: ChatTree;
   readonly extensionUri: vscode.Uri;
   readonly highlighter: Highlighter;
+  readonly media: MediaService;
+  private readonly viewers = new Map<number, ViewerPanel>();
   private readonly quick: Quick;
   private readonly terminals = new TerminalWatch();
-  /** The chat of the chat tab that was active last (Send to Chat offers it first). */
-  private recentChat?: number;
   private readonly view: vscode.TreeView<unknown>;
   private current?: Client;
   private connecting?: Promise<void>;
@@ -58,6 +64,10 @@ class Kourier implements vscode.Disposable, PanelHost {
   private editor?: vscode.TextEditor;
   private readonly subs: vscode.Disposable[] = [];
   private disposed = false;
+  /** Bumped when a reconnect may land on another profile (see `PanelHost.epoch`). */
+  epoch = 0;
+  private everConnected = false;
+  private mediaDir?: string;
   /** Chats a read mark was asked for and not answered yet. */
   private marking = new Set<number>();
   /**
@@ -78,17 +88,38 @@ class Kourier implements vscode.Disposable, PanelHost {
     this.view = view as vscode.TreeView<unknown>;
     this.editor = vscode.window.activeTextEditor;
     this.highlighter = createHighlighter((l) => this.log(l));
+    this.media = new MediaService(() => this.client(), (l) => this.log(l));
+    this.media.ownerOf = (chat) => this.panels.get(chat)?.media.systemOwner;
     this.quick = new Quick({
       client: () => this.client(),
       openChat: (id) => this.openChat(id),
       activeChat: () => this.activePanel()?.chatId,
-      recentChat: () => (this.recentChat !== undefined && this.panels.has(this.recentChat) ? this.recentChat : undefined),
+      hasTab: (id) => this.panels.has(id),
       icon: (row) => this.tree.icon(row),
     });
     const cmd = (id: string, fn: (...a: any[]) => unknown) => vscode.commands.registerCommand(id, fn);
     this.subs.push(
       this.quick,
       this.terminals,
+      this.media,
+      vscode.workspace.registerTextDocumentContentProvider(FILE_SCHEME, this.media),
+      // the right-click menu of a picture or a file card (their context carries `chat` and `att`)
+      cmd("kourier.saveAs", (ctx?: MenuCtx) => (typeof ctx?.att === "number" ? this.media.saveAs(ctx.att, ctx.chat) : undefined)),
+      cmd("kourier.saveToWorkspace", (ctx?: MenuCtx) =>
+        typeof ctx?.att === "number" ? this.media.saveToWorkspace(ctx.att, ctx.chat) : undefined,
+      ),
+      cmd("kourier.openWithSystemApp", (ctx?: MenuCtx) => this.openSystemFromMenu(ctx)),
+      // Hidden-run test hook (only under the gate KOURIER_TEST_HOOKS=1): shows text as a kourier-file: editor.
+      ...(testHooksOn()
+        ? [
+            cmd("kourier.test.showText", (name?: string, text?: string) =>
+              this.media.showText(7777, name ?? "sample.json", text ?? '{\n  "kourier": true,\n  "answer": 42\n}\n'),
+            ),
+          ]
+        : []),
+      cmd("kourier.openViewer", (ctx?: MenuCtx) =>
+        typeof ctx?.chat === "number" && typeof ctx.att === "number" ? this.openViewer(ctx.chat, ctx.att) : undefined,
+      ),
       cmd("kourier.sendToChat", () => this.sendToChat(share.fromEditor())),
       cmd("kourier.sendFileToChat", async (uri?: vscode.Uri, uris?: vscode.Uri[]) =>
         this.sendToChat(await share.fromFiles(uri, uris)),
@@ -157,6 +188,7 @@ class Kourier implements vscode.Disposable, PanelHost {
         }
       }),
     );
+    if (testHooksOn()) void vscode.commands.executeCommand("setContext", "kourier.testHooks", true);
     this.setState("connecting");
     this.setContexts();
   }
@@ -168,6 +200,44 @@ class Kourier implements vscode.Disposable, PanelHost {
     if (id === undefined) return;
     this.openChat(id);
     this.panels.get(id)?.insertSnippet(text);
+  }
+
+  /** The viewer tab of a chat (one per chat, reused) shows an attachment. */
+  openViewer(chat: number, att: number): void {
+    let v = this.viewers.get(chat);
+    if (!v) {
+      v = new ViewerPanel(
+        chat,
+        {
+          service: this.media,
+          client: () => this.client(),
+          extensionUri: this.extensionUri,
+          chatTitle: (c) => this.client()?.chat(c)?.title ?? "Chat",
+          log: (l) => this.log(l),
+        },
+        () => this.viewers.delete(chat),
+      );
+      this.viewers.set(chat, v);
+    }
+    void v.open(att);
+  }
+
+  /** Chat tabs created by `resetForNewEngine` (they load in their constructor). */
+  private readonly fresh = new Set<ChatPanel>();
+
+  /** LinkHost: Accept restarted the engine (the tab remembers it; `doConnect` resumes it). */
+  restarting(_panel: LinkPanel, network: string): void {
+    this.log(`link tab waits for the restart (${network})`);
+  }
+
+  private async openSystemFromMenu(ctx?: MenuCtx): Promise<void> {
+    if (typeof ctx?.att !== "number") return;
+    const name = (await this.client()?.mediaFacts(ctx.att).catch(() => undefined))?.name ?? "attachment";
+    try {
+      await this.media.handOff(ctx.chat, ctx.att, name, false);
+    } catch (e) {
+      void vscode.window.showWarningMessage((e as Error).message);
+    }
   }
 
   /** The chat tab in front, if one is. */
@@ -234,13 +304,13 @@ class Kourier implements vscode.Disposable, PanelHost {
   }
 
   /** Connects (or reconnects) to the engine, starting it when none runs. */
-  connect(): Promise<void> {
+  connect(afterRestart = false): Promise<void> {
     if (this.connecting) return this.connecting;
-    this.connecting = this.doConnect().finally(() => (this.connecting = undefined));
+    this.connecting = this.doConnect(afterRestart).finally(() => (this.connecting = undefined));
     return this.connecting;
   }
 
-  private async doConnect(): Promise<void> {
+  private async doConnect(afterRestart = false): Promise<void> {
     if (this.client()) return;
     const cfg = vscode.workspace.getConfiguration("kourier");
     const binary = cfg.get<string>("enginePath") || "kourier-engine";
@@ -254,12 +324,29 @@ class Kourier implements vscode.Disposable, PanelHost {
     }
     let client: Client;
     try {
-      const sock = await connectOrStart({ binary, args, socket, log: (l) => this.log(l) });
+      let sock: import("node:net").Socket | undefined;
+      if (afterRestart) {
+        // The engine replaces itself on this path: connect only (never start one) for about 30 s.
+        this.log("the engine restarts: reattaching");
+        // Hidden-run test hook (only while the variable is set): the restart line stays long enough for a picture.
+        const hold = Number(testHook("KOURIER_TEST_REATTACH_DELAY_MS") ?? 0);
+        if (hold > 0) await new Promise((r) => setTimeout(r, hold));
+        sock = await reattach<import("node:net").Socket>({
+          connect: () => connectOnce(socket),
+          now: () => Date.now(),
+          sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+          log: (l) => this.log(l),
+        });
+        if (!sock) this.log("no engine came back in time: the normal connect-or-start");
+      }
+      sock ??= await connectOrStart({ binary, args, socket, log: (l) => this.log(l) });
       client = new Client(new Connection(sock));
       this.wire(client);
       await client.start(`vscode ${vscode.version}`);
     } catch (e) {
       this.failed(`Cannot reach the Kourier engine: ${(e as Error).message}`);
+      // the tab that pressed Accept must not stay on "Restarting" without a button
+      settleRestart(this.link, (e as Error).message);
       return;
     }
     if (this.disposed) {
@@ -267,6 +354,7 @@ class Kourier implements vscode.Disposable, PanelHost {
       return;
     }
     this.current = client;
+    this.resetForNewEngine(client);
     this.setLinkContext(client);
     this.setState("connected");
     const fixture = client.hello?.fixture ? ", test network" : "";
@@ -275,8 +363,53 @@ class Kourier implements vscode.Disposable, PanelHost {
     );
     this.tree.refresh();
     this.quick.update();
-    for (const p of this.panels.values()) void p.load();
+    // a tab made by resetForNewEngine loaded itself already
+    for (const p of this.panels.values()) if (!this.fresh.has(p)) void p.load();
+    this.fresh.clear();
     this.viewStateChanged();
+    // ONLY the window whose Link tab pressed Accept goes on with the link; a closed tab: nobody.
+    if (this.link?.waitingForRestart) this.log("the engine is back: this window's link goes on");
+    settleRestart(this.link);
+  }
+
+  /**
+   * After a reconnect (a restart, or the engine started again) everything keyed on the old
+   * engine's ids is dropped: a fixture restart is a new profile. A chat tab keeps its place and
+   * reloads its chat; one whose media folder changed is opened again (its resource roots are
+   * fixed at creation); viewers close.
+   */
+  private resetForNewEngine(client: Client): void {
+    const dir = client.hello?.mediaDir;
+    if (this.everConnected) {
+      this.epoch++;
+      this.media.reset();
+      this.avatars.reset();
+      this.tree.reset();
+      this.marking.clear();
+      this.holdUnread.clear();
+      this.quick.reset();
+      for (const v of [...this.viewers.values()]) v.dispose();
+      this.viewers.clear();
+      // a tab opened again comes to the front of its column: what was in front must be again (the Link tab that waits)
+      const front = this.link?.waitingForRestart ? "link" : this.activePanel()?.chatId;
+      for (const [id, p] of [...this.panels]) {
+        if (this.mediaDir !== undefined && dir !== this.mediaDir) {
+          const column = p.panel.viewColumn ?? vscode.ViewColumn.Active;
+          p.dispose(true);
+          this.panels.delete(id);
+          // a late `onDidDispose` of an old tab must not remove the tab that took its place
+          const np: ChatPanel = new ChatPanel(id, this, () => this.forget(id, np), column);
+          this.fresh.add(np);
+          this.panels.set(id, np);
+        } else {
+          p.engineReset();
+        }
+      }
+      revealFront(front, this.link, this.panels);
+      this.log("a new engine: caches dropped, open chats reload");
+    }
+    this.everConnected = true;
+    this.mediaDir = dir;
   }
 
   private wire(client: Client): void {
@@ -310,9 +443,15 @@ class Kourier implements vscode.Disposable, PanelHost {
       this.log(`disconnected: ${reason}`);
       this.current = undefined;
       for (const p of this.panels.values()) p.onClosed(`Not connected: ${reason}.`);
-      this.link?.onClosed(reason);
+      const restart = client.restarting;
+      this.link?.onClosed(reason, restart);
       this.tree.refresh();
       this.quick.update();
+      if (restart && !this.disposed) {
+        // `engine.closing` with the reason `restart`: not a stop. Connect only, for a bound time.
+        void this.connect(true);
+        return;
+      }
       if (!this.disposed) this.failed(`Not connected: ${reason}.`);
     });
   }
@@ -352,7 +491,27 @@ class Kourier implements vscode.Disposable, PanelHost {
       });
       return;
     }
-    this.link = new LinkPanel(this, () => (this.link = undefined));
+    void this.pickNetwork().then((network) => {
+      if (network === undefined || this.link) return;
+      this.link = new LinkPanel(this, () => (this.link = undefined), network);
+    });
+  }
+
+  /** The network to add an account on: the only one offered, else a quick pick with each row's quiet line. */
+  private async pickNetwork(): Promise<string | undefined> {
+    const items = networkItems(this.client()?.networks ?? []);
+    if (items.length === 0) return pickNetwork([])?.network ?? "";
+    if (items.length === 1) return items[0].network;
+    const pick = await vscode.window.showQuickPick(
+      items.map((i) => ({ label: i.label, description: i.description, network: i.network })),
+      { title: "Add Account", placeHolder: "Network" },
+    );
+    return pick?.network;
+  }
+
+  /** A closed tab leaves the map, unless a newer tab of the same chat took its place. */
+  private forget(id: number, panel: ChatPanel): boolean {
+    return forgetPanel(this.panels, id, panel);
   }
 
   private openChat(id: number): void {
@@ -367,8 +526,8 @@ class Kourier implements vscode.Disposable, PanelHost {
       });
       return;
     }
-    const panel = new ChatPanel(id, this, () => {
-      this.panels.delete(id);
+    const panel: ChatPanel = new ChatPanel(id, this, () => {
+      if (!this.forget(id, panel)) return;
       // a closed tab ends its unread hold: opened again, the chat is read as usual
       this.holdUnread.delete(id);
     });
@@ -397,7 +556,7 @@ class Kourier implements vscode.Disposable, PanelHost {
     for (const [id, p] of this.panels) {
       if (p.active) {
         active = id;
-        this.recentChat = id;
+        this.quick.noteActive(id);
       }
       if (p.visible) visible.push(id);
     }
@@ -438,6 +597,8 @@ class Kourier implements vscode.Disposable, PanelHost {
     this.disposed = true;
     for (const p of [...this.panels.values()]) p.dispose();
     this.panels.clear();
+    for (const v of [...this.viewers.values()]) v.dispose();
+    this.viewers.clear();
     this.link?.dispose();
     this.current?.dispose();
     this.current = undefined;

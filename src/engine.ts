@@ -31,7 +31,7 @@ export function defaultSocket(): string | undefined {
   return dir ? path.join(dir, "kourier-vscode", "engine.sock") : undefined;
 }
 
-function connectOnce(socket: string): Promise<net.Socket> {
+export function connectOnce(socket: string): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
     const s = net.createConnection(socket);
     s.once("connect", () => {

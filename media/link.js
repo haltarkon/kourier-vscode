@@ -16,6 +16,8 @@
   let inputs = [];
   /** @type {HTMLElement | null} */
   let formBox = null;
+  /** The warning's box: ticked by the person only, never remembered past the page. */
+  let ticked = false;
 
   /**
    * @param {string} tag
@@ -127,6 +129,7 @@
 
   /** @param {any} p */
   function render(p) {
+    if (p.kind !== "risk") ticked = false;
     if (p.kind !== "input") {
       formKey = "";
       formBox = null;
@@ -182,6 +185,43 @@
       root.appendChild(box);
       primary = button("Continue", "primary", p.busy || !canContinue(), submit);
     }
+    if (p.kind === "restarting") root.appendChild(waitingRow("Restarting…"));
+    if (p.kind === "restart-ask" && p.ask) {
+      const q = el("p", "risk-text restart-question", p.ask.question);
+      q.id = "restart-question";
+      root.appendChild(q);
+    }
+    if (p.kind === "risk") {
+      for (const para of p.paragraphs) root.appendChild(el("p", "risk-text", para));
+      if (p.confirm) {
+        const line = el("label", "confirm");
+        const box = /** @type {HTMLInputElement} */ (el("input"));
+        box.type = "checkbox";
+        box.id = "risk-confirm";
+        box.checked = ticked;
+        box.disabled = p.busy;
+        line.append(box, el("span", undefined, p.confirm));
+        root.appendChild(line);
+        if (p.restartNote) {
+          const note = el("p", "note restart-note", p.restartNote);
+          note.id = "restart-note";
+          root.appendChild(note);
+        }
+        const go = button(p.accept || "Continue", "primary", p.busy || !ticked, () => {
+          if (ticked) vs.postMessage({ type: "accept", ticked: true });
+        });
+        go.id = "risk-accept";
+        const hint = el("span", "sr-only", p.acceptHint || "");
+        hint.id = "accept-hint";
+        go.setAttribute("aria-describedby", "accept-hint");
+        primary = go;
+        box.addEventListener("change", () => {
+          ticked = box.checked;
+          go.disabled = p.busy || !ticked;
+        });
+        root.appendChild(hint);
+      }
+    }
     if (p.kind === "failed" && p.error) {
       const err = el("div", "error", p.error);
       err.setAttribute("role", "alert");
@@ -195,16 +235,30 @@
 
     const buttons = el("div", "buttons");
     if (primary) buttons.appendChild(primary);
+    if (p.kind === "restart-ask" && p.ask) {
+      const go = button(p.ask.restart, "primary", p.busy, () => vs.postMessage({ type: "forceRestart" }));
+      go.id = "restart-anyway";
+      const no = button(p.ask.cancel, "", p.busy, () => vs.postMessage({ type: "declineRestart" }));
+      no.id = "restart-cancel";
+      buttons.append(go, no);
+    }
+    if (p.kind === "risk") {
+      buttons.appendChild(button(p.cancel || "Cancel", "", p.busy, () => vs.postMessage({ type: "cancel" })));
+    } else if (p.otherFlow && p.otherFlowLabel) {
+      const b = button(p.otherFlowLabel, "", p.busy, () => vs.postMessage({ type: "switchFlow" }));
+      b.id = "other-flow";
+      buttons.appendChild(b);
+    }
     if ((p.kind === "failed" || p.kind === "error") && p.retry) {
       buttons.appendChild(button("Try Again", "primary", p.busy, () => vs.postMessage({ type: "retry" })));
     }
     if (p.leave) buttons.appendChild(button(p.leave, "", p.busy, () => vs.postMessage({ type: "leave" })));
-    if (p.kind !== "done" && !p.leave) {
+    if (p.kind !== "done" && p.kind !== "risk" && p.kind !== "restart-ask" && !p.leave) {
       const ends = p.kind === "failed" || p.kind === "error";
       buttons.appendChild(button(ends ? "Close" : "Cancel", "", false, () => vs.postMessage({ type: "cancel" })));
     }
     if (buttons.childElementCount) root.appendChild(buttons);
-    if (primary) {
+    if (primary && p.kind === "input") {
       const go = primary;
       for (const i of inputs) {
         i.oninput = () => (go.disabled = p.busy || !canContinue());

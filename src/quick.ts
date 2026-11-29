@@ -14,14 +14,15 @@ export interface QuickHost {
   openChat(id: number): void;
   /** The chat of the active chat tab, if one is in front. */
   activeChat(): number | undefined;
-  /** The chat of the most recently active chat tab (it may be in the back now). */
-  recentChat(): number | undefined;
+  /** Whether a chat tab of this chat is open (the recent chat counts only then). */
+  hasTab(chat: number): boolean;
   icon(row: ChatRow): vscode.Uri;
 }
 
 export class Quick implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
   private lastNotify?: NotifyEvent;
+  private recent?: number;
 
   constructor(private readonly host: QuickHost) {
     this.item = vscode.window.createStatusBarItem("kourier.unread", vscode.StatusBarAlignment.Right, 100);
@@ -81,7 +82,7 @@ export class Quick implements vscode.Disposable {
     if (!c) return undefined;
     const accountName = (id: number) => c.accounts.find((a) => a.id === id)?.name;
     let rows = orderChats(c.chats);
-    const recent = this.host.recentChat();
+    const recent = this.recentChat;
     const at = rows.findIndex((r) => r.id === recent);
     if (at > 0) rows = [rows[at], ...rows.slice(0, at), ...rows.slice(at + 1)];
     if (!rows.length) {
@@ -109,6 +110,22 @@ export class Quick implements vscode.Disposable {
       return;
     }
     this.host.openChat(next.id);
+  }
+
+  /** A new engine: its notifications' and chat tabs' chat ids are void. */
+  reset(): void {
+    this.lastNotify = undefined;
+    this.recent = undefined;
+  }
+
+  /** The chat tab of `chat` was the active one last (Send to Chat offers it first). */
+  noteActive(chat: number): void {
+    this.recent = chat;
+  }
+
+  /** The chat of the most recently active chat tab, while its tab is open (it may be in the back now). */
+  get recentChat(): number | undefined {
+    return this.recent !== undefined && this.host.hasTab(this.recent) ? this.recent : undefined;
   }
 
   /** Every notification of this session, shown or not: Quick Reply answers the newest. */
