@@ -19,6 +19,7 @@
   const modeNote = /** @type {HTMLElement} */ (document.getElementById("mode-note"));
   const L = /** @type {any} */ (globalThis).KourierLogic;
   const CM = /** @type {any} */ (globalThis).KourierChatMedia.create({ vs, root: log, chat: () => chatId });
+  const rowBox = /** @type {HTMLElement} */ (document.getElementById("row"));
 
   /** @type {any[]} */
   let rows = [];
@@ -299,8 +300,18 @@
     return m;
   }
 
+  // Whether the timeline stands at its end is remembered from its own scroll events and after
+  // every scroll of ours: a change of its height (the strip, a longer text, the reply bar, a
+  // resized panel) fires no scroll event before the observer runs.
+  let pinned = true;
+  let lastClient = 0;
   function atBottom() {
-    return log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    return pinned;
+  }
+  function scrollToEnd() {
+    log.scrollTop = log.scrollHeight;
+    pinned = true;
+    lastClient = log.clientHeight;
   }
 
   /** Index of the selected row, -1 for none. */
@@ -334,7 +345,7 @@
     log.textContent = "";
     for (const r of rows) log.appendChild(renderRow(r));
     CM.sweep();
-    log.scrollTop = log.scrollHeight;
+    scrollToEnd();
     if (had && !selectedKey) vs.postMessage({ type: "selection", message: null });
   }
 
@@ -387,7 +398,7 @@
     }
     CM.sweep();
     if (selectedKey && selectedIndex() < 0) select(-1, false);
-    if (stick) log.scrollTop = log.scrollHeight;
+    if (stick) scrollToEnd();
     else if (grewAbove) log.scrollTop = log.scrollHeight - fromBottom;
     maybeOlder();
   }
@@ -414,9 +425,13 @@
     composerState();
   }
 
+  /** Set once the strip exists (it is built after the composer's first states): the paperclip follows the composer. */
+  let stripRefresh = () => {};
+
   function composerState() {
     const off = closed || cannotSend;
     text.disabled = !!off;
+    stripRefresh();
     sendButton.disabled = !!off || sending;
     why.hidden = !off;
     why.className = closed ? "" : "quiet";
@@ -433,7 +448,55 @@
     text.style.height = Math.min(text.scrollHeight + 2, window.innerHeight * 0.4) + "px";
   }
 
+  /** Send: files in the strip go by strip.send (the text is their caption), else the plain message. */
   function send() {
+    if (sending || closed || cannotSend) return;
+    if (!comp.edit && S.inUse()) {
+      sending = true;
+      composerState();
+      S.send(text.value, comp.reply ? comp.reply.message : null);
+      return;
+    }
+    plainSend();
+  }
+
+  /** The answer of strip.send: clear the composer and the reply, keep the text, or send plainly. */
+  function stripSent(/** @type {any} */ map) {
+    sending = false;
+    if (map.clearComposer) {
+      const f = L.finish(comp);
+      comp = f.state;
+      setComposerText("");
+      renderMode();
+    }
+    composerState();
+    if (map.fallback) plainSend();
+  }
+
+  /** The reply banner for a quote the engine gave back with a refused send. */
+  function openStripReply(/** @type {number} */ message) {
+    if (comp.edit) return;
+    const row = rows.find((r) => r.message === message);
+    if (row && row.actions && row.actions.reply) comp = L.startReply(comp, row);
+    else comp = { ...comp, reply: { message, author: "", snippet: "" } };
+    keepDraft();
+    renderMode();
+  }
+
+  const S = /** @type {any} */ (globalThis).KourierStrip.create({
+    vs,
+    text,
+    row: rowBox,
+    sendButton,
+    canAttach: () => !text.disabled,
+    getReply: () => (!comp.edit && comp.reply ? comp.reply.message : null),
+    openReply: openStripReply,
+    onSent: stripSent,
+  });
+  stripRefresh = () => S.refresh();
+  stripRefresh();
+
+  function plainSend() {
     const t = text.value;
     if (sending || closed || cannotSend) return;
     const action = L.submit(comp, t);
@@ -454,6 +517,7 @@
     const note = L.editNote(comp);
     modeNote.hidden = !note;
     modeNote.textContent = note;
+    S.contextChanged(true);
   }
 
   function setComposerText(/** @type {string} */ t) {
@@ -516,8 +580,19 @@
   text.addEventListener("input", () => {
     grow();
     keepDraft();
+    S.contextChanged(false);
   });
-  log.addEventListener("scroll", maybeOlder);
+  log.addEventListener("scroll", () => {
+    pinned = KourierStripLogic.pinAfterScroll(pinned, { height: log.scrollHeight, top: log.scrollTop, client: log.clientHeight }, lastClient);
+    maybeOlder();
+  });
+  if (typeof ResizeObserver === "function") {
+    lastClient = log.clientHeight;
+    new ResizeObserver(() => {
+      if (pinned) scrollToEnd();
+      else lastClient = log.clientHeight;
+    }).observe(log);
+  }
   log.addEventListener("click", (e) => {
     const t = /** @type {HTMLElement} */ (e.target);
     const chip = /** @type {HTMLElement|null} */ (t.closest("button.reaction"));
@@ -606,6 +681,7 @@
   window.addEventListener("message", (ev) => {
     const m = ev.data;
     if (CM.onMessage(m)) return;
+    if (S.onMessage(m)) return;
     switch (m.type) {
       case "init":
         closed = "";

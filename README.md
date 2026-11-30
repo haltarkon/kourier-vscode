@@ -194,6 +194,34 @@ read-only editors. All of it comes from the engine's protocol 2 (`media.*`, `cha
   with a question instead (`busy`); Restart sends the forced accept.
 - `src/reattach.ts` (the reattach decision), `src/linkflow.ts` (the pages), `src/panelmap.ts` (tab bookkeeping).
 
+## X4c2: attaching files
+
+The strip above the text box holds what the next send takes along (chips with a preview, name, size, a "Send as file"
+tick for pictures, and an x). The engine decides and asks (`strip.*`, protocol 2); the page only draws it and answers.
+
+- **Four ways in.** Paste (a picture or files from the clipboard; a file over 4 MiB goes in 4 MiB chunks), drop (VS Code's
+  own `application/vnd.code.uri-list` first, then `text/uri-list`, then File objects), the paperclip next to Send and the
+  command `Kourier: Attach File…`, and Explorer's `Send as Attachment` (files and folders). A folder asks once: add the
+  files inside or send one archive. A located photo asks about its location under "Ask each time"; the answer is
+  acknowledged by the host (`stripAnswered`), so the composer clears only after the send went through.
+- **Focus and scroll.** Taking a chip off by the keyboard (Delete, or Enter/Space on its x) moves the focus to the next
+  chip, else the previous one, else the text box (`focusAfterRemoval`); a mouse removal gives it back to the text box. The timeline
+  remembers whether it stands at its end (from its own scroll events and after each scroll of ours) and a
+  `ResizeObserver` puts it back to the end when its height changes (the strip, a longer text, the reply bar); one scrolled
+  up stays where it is (`pinAfterScroll`).
+- **Hooks** (under the gate `KOURIER_TEST_HOOKS=1`, which `scripts/run-hidden.sh` sets): `KOURIER_TEST_OPEN_DIALOG` (a JSON
+  list of absolute paths the paperclip's and Attach File's open dialog answers with), the hidden command
+  `kourier.test.attachToChat` (paths, chat; the chat defaults to the active tab, so a keybinding with `args` drives it), and
+  `KOURIER_UPLOADS=1` for `run-hidden.sh` (`--fixture-uploads`: the uploads of the lowest plain direct chat stay open, for
+  the upload bar and its x).
+- **Proof**: `KOURIER_UPLOADS=1 KOURIER_CDP_PORT=9451 KOURIER_TEST_OPEN_DIALOG='["<abs>/notes-one.txt","<abs>/notes-two.md"]'
+  KOURIER_ENGINE=... scripts/run-hidden.sh`, then `node scripts/check-x4c.mjs <dir>`: 14 cases, 14/14 green on the last clean run (paste, big paste,
+  two files, Send as file and its focus, remove, Markdown caption send, folder, located photo, upload bar, drops, reload,
+  engine restart, the timeline's end with and without scrolling up). `KOURIER_ONLY=13,14` runs chosen cases only. The
+  engine restart case needs `Kourier: Reconnect` afterwards (the extension does not start the engine again by itself).
+  The uploads chat is "Juno Kestrel" (`KOURIER_UPLOADS_CHAT` overrides). A synthetic drop shows that the page calls
+  `preventDefault`, not that VS Code's own drop layer stays out of the way: that stays for a person's check.
+
 ## Settings
 
 | Setting | Default | What |
@@ -221,6 +249,10 @@ read-only editors. All of it comes from the engine's protocol 2 (`media.*`, `cha
 | `src/qr.ts` | a QR encoder without dependencies (byte mode, versions 1-40, levels L/M/Q/H) and its SVG path |
 | `src/extension.ts`, `src/quick.ts` | activation, commands, focus report, read marks, context keys; the status bar, Go to Chat, Quick Reply, toasts |
 | `src/share.ts`, `src/sharecmd.ts`, `src/terminal.ts` | Send to Chat: the pure rules (fence, header, cut, terminal text), the editor / file / git / terminal side, the shell-integration reader |
+| `src/stripcore.ts`, `src/panelstrip.ts`, `src/attach.ts` | X4c2 strip: the URI-list reader, validators, paste threads and state keeper; a tab's strip half (host side of `strip.*`); the paperclip, Attach File and Send as Attachment |
+| `media/strip.js`, `media/striplogic.js` | the strip's drawing, dialogs, paste/drop listeners; its pure rules (chunk plan, drop choice, step map, question gate, focus and timeline-end rules), shared with the unit tests |
+| `test/strip.test.ts`, `test/striplogic.test.ts`, `test/panelstrip.test.ts` | the strip's unit tests (reader and keeper, pure rules, host half with a fake client) |
+| `scripts/check-x4c.mjs` | the X4c2 proof on a hidden run (driver, one function per case) |
 | `test/` | unit tests of the parts that run without VS Code (`node --test`) |
 | `scripts/` | the hidden run: VS Code in a nested KWin against a fixture engine, driven over CDP |
 

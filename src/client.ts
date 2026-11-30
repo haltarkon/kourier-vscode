@@ -19,6 +19,19 @@ import {
   type ThumbParams,
   type ThumbResult,
   type ThumbVariant,
+  type StripAddParams,
+  type StripAddResult,
+  type StripAnswerFoldersParams,
+  type StripAnswerLocationParams,
+  type StripAnswerLocationResult,
+  type StripAsFileParams,
+  type StripContextParams,
+  type StripPasteParams,
+  type StripPasteResult,
+  type StripRowParams,
+  type StripSendParams,
+  type StripSendResult,
+  type StripState,
   type ChatDiff,
   type ChatHeaderEvent,
   type ChatNotice,
@@ -64,6 +77,8 @@ export interface ClientEvents {
   chatNotice: [ChatNotice];
   /** The page of this window's link; `null`: the link is over (done or cancelled). */
   loginView: [LoginView | null];
+  /** The strip of a chat this client owns changed. */
+  stripChanged: [StripState];
   closed: [string];
 }
 
@@ -240,6 +255,61 @@ export class Client extends EventEmitter<ClientEvents> {
     return this.conn.request<ChatMediaResult>(Methods.chatMedia, params);
   }
 
+  // ---- the attachment strip ----
+
+  stripAdd(chat: number, paths: string[]): Promise<StripAddResult> {
+    const params: StripAddParams = { chat, paths };
+    return this.conn.request<StripAddResult>(Methods.stripAdd, params);
+  }
+
+  stripPaste(chat: number, name: string | null, data: string, upload: number | null, last: boolean): Promise<StripPasteResult> {
+    const params: StripPasteParams = { chat, name, data, upload, last };
+    return this.conn.request<StripPasteResult>(Methods.stripPaste, params);
+  }
+
+  stripRemove(chat: number, id: number): Promise<unknown> {
+    const params: StripRowParams = { chat, id };
+    return this.conn.request(Methods.stripRemove, params);
+  }
+
+  stripAsFile(chat: number, id: number, asFile: boolean): Promise<unknown> {
+    const params: StripAsFileParams = { chat, id, asFile };
+    return this.conn.request(Methods.stripAsFile, params);
+  }
+
+  stripContext(chat: number, text: string, replyTo: number | null): Promise<unknown> {
+    const params: StripContextParams = { chat, text, replyTo };
+    return this.conn.request(Methods.stripContext, params);
+  }
+
+  stripAnswerFolders(chat: number, answer: string): Promise<unknown> {
+    const params: StripAnswerFoldersParams = { chat, answer };
+    return this.conn.request(Methods.stripAnswerFolders, params);
+  }
+
+  stripAnswerLocation(chat: number, answer: string, remember: string | null): Promise<StripAnswerLocationResult> {
+    const params: StripAnswerLocationParams = { chat, answer, remember };
+    return this.conn.request<StripAnswerLocationResult>(Methods.stripAnswerLocation, params);
+  }
+
+  stripSend(chat: number, text: string, replyTo: number | null): Promise<StripSendResult> {
+    const params: StripSendParams = { chat, text, replyTo };
+    return this.conn.request<StripSendResult>(Methods.stripSend, params);
+  }
+
+  stripClear(chat: number): Promise<unknown> {
+    return this.conn.request(Methods.stripClear, { chat });
+  }
+
+  stripGet(chat: number): Promise<StripState> {
+    return this.conn.request<StripState>(Methods.stripGet, { chat });
+  }
+
+  stripThumb(chat: number, id: number): Promise<ThumbResult> {
+    const params: StripRowParams = { chat, id };
+    return this.conn.request<ThumbResult>(Methods.stripThumb, params);
+  }
+
   /** The networks this engine can link an account of (none: nothing to offer). */
   get networks(): LinkNetwork[] {
     return this.hello?.networks ?? [];
@@ -310,6 +380,9 @@ export class Client extends EventEmitter<ClientEvents> {
         break;
       case Methods.chatNotice:
         this.emit("chatNotice", params as ChatNotice);
+        break;
+      case Methods.stripChanged:
+        this.emit("stripChanged", params as StripState);
         break;
       case Methods.loginView:
         this.emit("loginView", (params as LoginViewEvent).view);

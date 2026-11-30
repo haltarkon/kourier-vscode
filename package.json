@@ -219,6 +219,21 @@
         "category": "Kourier"
       },
       {
+        "command": "kourier.attachFile",
+        "title": "Attach File…",
+        "category": "Kourier"
+      },
+      {
+        "command": "kourier.attachToChat",
+        "title": "Send as Attachment",
+        "category": "Kourier"
+      },
+      {
+        "command": "kourier.test.attachToChat",
+        "title": "Test: Attach To Chat",
+        "category": "Kourier"
+      },
+      {
         "command": "kourier.sendDiffToChat",
         "title": "Send Changes to Chat…",
         "category": "Kourier"
@@ -354,6 +369,18 @@
           "when": "false"
         },
         {
+          "command": "kourier.attachFile",
+          "when": "kourier.state == connected && !kourier.noAccounts"
+        },
+        {
+          "command": "kourier.attachToChat",
+          "when": "false"
+        },
+        {
+          "command": "kourier.test.attachToChat",
+          "when": "kourier.testHooks"
+        },
+        {
           "command": "kourier.sendDiffToChat",
           "when": "kourier.state == connected && !kourier.noAccounts && editorIsOpen"
         },
@@ -482,6 +509,11 @@
           "command": "kourier.sendFileToChat",
           "when": "kourier.state == connected && !kourier.noAccounts && !explorerResourceIsFolder",
           "group": "z_kourier@1"
+        },
+        {
+          "command": "kourier.attachToChat",
+          "when": "kourier.state == connected && !kourier.noAccounts",
+          "group": "z_kourier@2"
         }
       ],
       "editor/title/context": [

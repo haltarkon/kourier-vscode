@@ -15,6 +15,7 @@ export const HOOKS = [
   "KOURIER_TEST_HANDOFF_MS",
   "KOURIER_TEST_PAGE_HOLD_MS",
   "KOURIER_TEST_PAGE_HOLD_KINDS",
+  "KOURIER_TEST_OPEN_DIALOG",
 ] as const;
 
 export type Hook = (typeof HOOKS)[number];

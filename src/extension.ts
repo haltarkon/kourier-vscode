@@ -7,6 +7,7 @@
 import * as vscode from "vscode";
 import { Avatars } from "./avatars";
 import { Client } from "./client";
+import { filePaths } from "./attach";
 import { connectOnce, connectOrStart, defaultSocket } from "./engine";
 import { reattach } from "./reattach";
 import { LinkPanel } from "./link";
@@ -124,6 +125,16 @@ class Kourier implements vscode.Disposable, PanelHost {
       cmd("kourier.sendFileToChat", async (uri?: vscode.Uri, uris?: vscode.Uri[]) =>
         this.sendToChat(await share.fromFiles(uri, uris)),
       ),
+      cmd("kourier.attachFile", () => this.attachFile()),
+      cmd("kourier.attachToChat", (uri?: vscode.Uri, uris?: vscode.Uri[]) => this.attachToChat(uri, uris)),
+      ...(testHooksOn()
+        ? [
+            // Hidden-run hook: attachToChat on given paths and chat (default: the active tab's chat), without the picker.
+            cmd("kourier.test.attachToChat", (paths?: string[], chat?: number) =>
+              this.attachPathsTo(Array.isArray(paths) ? paths.filter((p) => typeof p === "string") : [], typeof chat === "number" ? chat : this.activePanel()?.chatId),
+            ),
+          ]
+        : []),
       cmd("kourier.sendDiffToChat", async (arg?: unknown, rest?: unknown) =>
         this.sendToChat(await share.fromDiff(arg, rest)),
       ),
@@ -200,6 +211,38 @@ class Kourier implements vscode.Disposable, PanelHost {
     if (id === undefined) return;
     this.openChat(id);
     this.panels.get(id)?.insertSnippet(text);
+  }
+
+  /** The chat an attachment goes to: the tab in front, else the picker Send to Chat uses. */
+  private async attachTarget(title: string): Promise<number | undefined> {
+    const p = this.activePanel();
+    if (p) return p.chatId;
+    return this.quick.pickChat(title);
+  }
+
+  /** Attach File…: the dialog, then the picked paths into the strip of the chat (not sent). */
+  private async attachFile(): Promise<void> {
+    const id = await this.attachTarget("Attach File to Chat");
+    if (id === undefined) return;
+    this.openChat(id);
+    await this.panels.get(id)?.attachFile();
+  }
+
+  /** Explorer "Send as Attachment": files and folders (file: URIs only) into the strip, the tab opened. */
+  private async attachToChat(uri?: vscode.Uri, uris?: vscode.Uri[]): Promise<void> {
+    const { paths, left } = filePaths(uri, uris);
+    if (left) void vscode.window.showInformationMessage(`${left} item${left === 1 ? " is" : "s are"} not a local file and cannot be attached.`);
+    if (!paths.length) return;
+    const id = await this.attachTarget("Send as Attachment");
+    if (id === undefined) return;
+    await this.attachPathsTo(paths, id);
+  }
+
+  /** Opens the chat's tab and puts the paths into its strip. */
+  private async attachPathsTo(paths: string[], chat?: number): Promise<void> {
+    if (!paths.length || chat === undefined) return;
+    this.openChat(chat);
+    await this.panels.get(chat)?.attachPaths(paths);
   }
 
   /** The viewer tab of a chat (one per chat, reused) shows an attachment. */
@@ -437,6 +480,7 @@ class Kourier implements vscode.Disposable, PanelHost {
     client.on("chatDiff", (d) => this.panels.get(d.chat)?.onDiff(d));
     client.on("chatHeader", (h) => this.panels.get(h.chat)?.onHeader(h.header));
     client.on("notify", (n) => this.onNotify(n));
+    client.on("stripChanged", (s) => this.panels.get(s.chat)?.strip.onChanged(s));
     client.on("chatNotice", (n) => void vscode.window.showWarningMessage(n.text));
     client.on("closed", (reason) => {
       if (client !== this.current) return;

@@ -41,7 +41,15 @@ body {
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
-progress { width: 100%; max-width: 360px; accent-color: var(--vscode-progressBar-background); }
+progress { width: 100%; max-width: 360px; height: 6px; }
+progress { -webkit-appearance: none; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--vscode-editorWidget-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35))); }
+progress::-webkit-progress-bar { background: var(--vscode-editorWidget-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35))); border-radius: 3px; }
+progress::-webkit-progress-value { background: var(--vscode-progressBar-background); border-radius: 3px; }
+/* without a value (indeterminate) a bar of the theme colour runs along the track */
+progress:not([value]) { background: linear-gradient(90deg, transparent 0, var(--vscode-progressBar-background) 40%, transparent 80%) 0 0 / 50% 100% no-repeat, var(--vscode-editorWidget-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35))); animation: kprog 1.4s linear infinite; }
+progress:not([value])::-webkit-progress-bar { background: transparent; }
+@keyframes kprog { from { background-position: -50% 0, 0 0; } to { background-position: 150% 0, 0 0; } }
+@media (prefers-reduced-motion: reduce) { progress:not([value]) { animation: none; } }
 
 .fields { display: grid; gap: 4px; max-width: 360px; margin: 0 0 12px; }
 .fields label { margin-top: 8px; }

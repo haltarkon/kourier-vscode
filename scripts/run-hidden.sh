@@ -8,12 +8,15 @@
 #   KOURIER_MEDIA=1 ...                    the engine gets --fixture-media (pictures, albums, GIF, voice, video, files)
 #   KOURIER_TEST_REATTACH_DELAY_MS=4000 ...  hold the reattach after an engine restart (a picture of the restart line)
 #   KOURIER_GRACE=60 ...                   the engine's idle grace in seconds (default 20; a reattach hold longer than it lets the engine idle out)
+#   KOURIER_RUN_TIMEOUT=2400 ...           the scope's time limit in seconds (default 1200; the whole check-x4c.mjs takes about 18 minutes)
 #   KOURIER_CDP_PORT=9441 ...              another CDP port (default 9431)
 #   KOURIER_TEST_HANDOFF_MS=5000 ...       a hand-off of a chat without a tab lets go of its copy after 5 s (default 10 minutes)
 #   KOURIER_CODICON_PATH=/nonexistent ...  pretend VS Code's icon font is missing (the text badges)
 #   KOURIER_BUSY=1 ...                     --fixture-busy: a history transfer runs, so a restart for WhatsApp asks first (X4d busy question)
 #   KOURIER_HOLD=1 ...                     --hold-link next to the arrivals (a link's QR stays; the X4d pair-code flow)
 #   KOURIER_LINK=hold ...                  the same, and its first QR code stays (for pictures)
+#   KOURIER_UPLOADS=1 ...                  --fixture-uploads: the uploads of the lowest plain direct chat stay open (the upload bar and its X)
+#   KOURIER_TEST_OPEN_DIALOG='["/abs/a","/abs/b"]' ...   the paperclip's and Attach File's open dialog answers these paths (under the test-hooks gate)
 #   scripts/cdp.mjs --title ws-a shot a.png                           (drive it)
 #   touch .run/stop                                                   (end it; or systemctl --user stop kourier-vscode-run.scope)
 # Everything lives in .run/ (gitignored): user data, extensions, the socket, the logs.
@@ -36,6 +39,7 @@ else
   [ -n "${KOURIER_ARRIVALS_UNREAD:-}" ] && args="$args, \"--arrivals-unread\""
 fi
 [ -n "${KOURIER_BUSY:-}" ] && args="$args, \"--fixture-busy\""
+[ -n "${KOURIER_UPLOADS:-}" ] && args="$args, \"--fixture-uploads\""
 [ -n "${KOURIER_MEDIA:-}" ] && args="$args, \"--fixture-media\""
 # KOURIER_HOLD=1: a link's first QR code stays (the pair-code flow is driven from it)
 [ -n "${KOURIER_HOLD:-}" ] && [ -z "${KOURIER_LINK:-}" ] && args="$args, \"--hold-link\""
@@ -85,7 +89,7 @@ export KV_RUN=$run KV_PORT=$port KV_HERE=$here
 systemctl --user stop kourier-vscode-run.scope 2>/dev/null
 systemctl --user reset-failed kourier-vscode-run.scope 2>/dev/null
 setsid systemd-run --user --scope -q --unit=kourier-vscode-run -p MemoryMax=6G -p MemorySwapMax=0 \
-  timeout 1200 dbus-run-session -- kwin_wayland --virtual --no-lockscreen --width 1500 --height 950 \
+  timeout "${KOURIER_RUN_TIMEOUT:-1200}" dbus-run-session -- kwin_wayland --virtual --no-lockscreen --width 1500 --height 950 \
   --xwayland --socket wayland-kv --exit-with-session "$here/scripts/session.sh" \
   > "$run/kwin.log" 2>&1 < /dev/null &
 echo "started (pid $!), CDP on 127.0.0.1:$port, logs in $run"

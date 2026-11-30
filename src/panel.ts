@@ -15,6 +15,8 @@ import { applyOps } from "./diff";
 import type { Highlighter } from "./highlight";
 import { deleteChoices, deleteQuestion, messageText, reactionPicks } from "./messages";
 import { RpcError } from "./rpc";
+import { pickPaths } from "./attach";
+import { PanelStrip, STRIP_TYPES, type StripFromWebview } from "./panelstrip";
 import type { ChatTree } from "./tree";
 import { ErrorCode, type ChatDiff, type ChatHeader, type MessageActions, type MessageRow, type Paging } from "./wire";
 
@@ -34,7 +36,8 @@ type FromWebview =
   | { type: "insert"; text: string }
   | { type: "link"; url: string }
   | { type: "avatar"; key: string }
-  | MediaFromWebview;
+  | MediaFromWebview
+  | StripFromWebview;
 
 /** Only web links open, and only after the person said so. */
 export function openableLink(url: string): vscode.Uri | undefined {
@@ -88,6 +91,7 @@ export const MAX_QUEUED = 64;
 export class ChatPanel {
   readonly panel: vscode.WebviewPanel;
   readonly media: PanelMedia;
+  readonly strip: PanelStrip;
   /** The page said `ready` and has not been hidden since. */
   private ready = false;
   private loaded = false;
@@ -134,6 +138,12 @@ export class ChatPanel {
       fact: (a) => attachmentFact(this.rows, a),
       log: (l) => host.log(l),
     });
+    this.strip = new PanelStrip(chat, {
+      client: () => host.client(),
+      post: (m) => this.post(m),
+      pickPaths,
+      log: (l) => host.log(l),
+    });
     if (row) this.panel.iconPath = host.tree.icon(row);
     this.panel.webview.html = this.html();
     this.panel.webview.onDidReceiveMessage((m: FromWebview) => this.onMessage(m));
@@ -142,6 +152,7 @@ export class ChatPanel {
       if (!this.panel.visible) {
         this.ready = false;
         this.media.pageGone();
+        this.strip.pageGone();
         this.setSelected(null);
       }
       host.viewStateChanged();
@@ -149,6 +160,7 @@ export class ChatPanel {
     this.panel.onDidDispose(() => {
       this.disposed = true;
       this.media.dispose();
+      this.strip.dispose();
       this.selected = null;
       if (!this.silent) host.client()?.close(chat);
       onDispose();
@@ -178,8 +190,48 @@ export class ChatPanel {
     this.panel.dispose();
   }
 
+  /** Callers waiting for the chat to be open on the engine (`whenOpen`). */
+  private openWaiters: (() => void)[] = [];
+
+  /** Resolves true when the chat is open on the engine (waits for a load in progress), false if it cannot be. */
+  async whenOpen(): Promise<boolean> {
+    if (this.disposed) return false;
+    if (this.loaded) return true;
+    await new Promise<void>((r) => {
+      this.openWaiters.push(r);
+      setTimeout(r, 10000);
+    });
+    return this.loaded && !this.disposed;
+  }
+
+  private releaseWaiters(): void {
+    const w = this.openWaiters;
+    this.openWaiters = [];
+    for (const r of w) r();
+  }
+
+  /** Paths into this chat's strip once the chat is open (Send as Attachment; nothing is sent). */
+  async attachPaths(paths: string[]): Promise<void> {
+    if (await this.whenOpen()) await this.strip.addPaths(paths);
+    else this.strip.tell("Kourier is not connected.");
+  }
+
+  /** The paperclip's dialog, run for this tab (Attach File… with a chat tab in front). */
+  async attachFile(): Promise<void> {
+    this.panel.reveal(undefined, false);
+    await this.attachPaths(await pickPaths());
+  }
+
   /** (Re)opens the chat on the engine: at the start and after a reconnect. */
   async load(): Promise<void> {
+    try {
+      await this.load_();
+    } finally {
+      this.releaseWaiters();
+    }
+  }
+
+  private async load_(): Promise<void> {
     const client = this.host.client();
     if (!client) return;
     let opened;
@@ -206,6 +258,7 @@ export class ChatPanel {
     this.loadingOlder = false;
     this.applyHeader(this.header);
     this.sendState();
+    void this.strip.reopened(); // after an engine change the strip is asked for again, as on `ready`
   }
 
   onDiff(d: ChatDiff): void {
@@ -393,6 +446,7 @@ export class ChatPanel {
   /** A new engine: the media queue and the copies of the old one are void (`load` reloads the rows). */
   engineReset(): void {
     this.media.reset();
+    this.strip.reset();
     this.rows = [];
     this.loaded = false;
   }
@@ -429,6 +483,10 @@ export class ChatPanel {
 
   private async onMessage(m: FromWebview): Promise<void> {
     const client = this.host.client();
+    if (STRIP_TYPES.has(m.type)) {
+      await this.strip.onRaw(m);
+      return;
+    }
     if (MEDIA_TYPES.has(m.type)) {
       await this.media.onMessage(m as MediaFromWebview);
       return;
@@ -439,6 +497,7 @@ export class ChatPanel {
         this.setSelected(null);
         this.sendState();
         for (const q of this.outbox.drain()) this.panel.webview.postMessage(q);
+        void this.strip.onReady();
         break;
       case "send": {
         if (!client) return;
@@ -587,6 +646,8 @@ export class ChatPanel {
   </div>
 </footer>
 <script nonce="${nonce}" src="${media("logic.js")}"></script>
+<script nonce="${nonce}" src="${media("striplogic.js")}"></script>
+<script nonce="${nonce}" src="${media("strip.js")}"></script>
 <script nonce="${nonce}" src="${media("mediacore.js")}"></script>
 <script nonce="${nonce}" src="${media("icons.js")}"></script>
 <script nonce="${nonce}" src="${media("chatmedia.js")}"></script>

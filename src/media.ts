@@ -186,7 +186,7 @@ export class Outbox {
   put(m: unknown, ready: boolean): "send" | "queued" | "dropped" {
     if (ready) return "send";
     const type = (m as { type?: string }).type;
-    if (type === "thumb" || type === "thumbFail" || type === "play" || type === "playFail") return "dropped";
+    if (type === "thumb" || type === "thumbFail" || type === "play" || type === "playFail" || type === "stripThumb" || type === "stripPasted") return "dropped";
     if (this.items.length >= this.max) this.items.shift();
     this.items.push(m);
     return "queued";

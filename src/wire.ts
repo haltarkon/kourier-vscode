@@ -34,6 +34,17 @@ export const Methods = {
   messageDelete: "message.delete",
   chatMarkUnread: "chat.markUnread",
   chatEditTarget: "chat.editTarget",
+  stripAdd: "strip.add",
+  stripPaste: "strip.paste",
+  stripRemove: "strip.remove",
+  stripAsFile: "strip.asFile",
+  stripContext: "strip.context",
+  stripAnswerFolders: "strip.answerFolders",
+  stripAnswerLocation: "strip.answerLocation",
+  stripSend: "strip.send",
+  stripClear: "strip.clear",
+  stripGet: "strip.get",
+  stripThumb: "strip.thumb",
   chatsDiff: "chats.diff",
   accountsChanged: "accounts.changed",
   chatDiff: "chat.diff",
@@ -42,6 +53,7 @@ export const Methods = {
   engineClosing: "engine.closing",
   loginView: "login.view",
   chatNotice: "chat.notice",
+  stripChanged: "strip.changed",
 } as const;
 
 export const ErrorCode = {
@@ -1351,6 +1363,417 @@ export type LoginSwitchFlowParams = {
 flow: string, };
 
 export type Empty = Record<string, never>;
+
+export type StripAddParams = { 
+/**
+ * Conversation id (the client must have it open).
+ */
+chat: number, 
+/**
+ * Absolute paths of files or folders (no NUL, no `..`).
+ */
+paths: Array<string>, };
+
+export type StripAddResult = { 
+/**
+ * How many entries joined the strip.
+ */
+added: number, };
+
+export type StripPasteParams = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * The file's name, when the clipboard gave one (first call only).
+ */
+name: string | null, 
+/**
+ * The bytes of this chunk, base64.
+ */
+data: string, 
+/**
+ * The `upload` an earlier call answered; absent on the first call.
+ */
+upload: number | null, 
+/**
+ * This chunk is the last: the file is closed and added.
+ */
+last: boolean, };
+
+export type StripPasteResult = { 
+/**
+ * The upload to continue.
+ */
+upload?: number | null, 
+/**
+ * The new row.
+ */
+id?: number | null, };
+
+export type StripRowParams = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * The row's id.
+ */
+id: number, };
+
+export type StripAsFileParams = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * The row's id.
+ */
+id: number, 
+/**
+ * Send it as the file it is.
+ */
+asFile: boolean, };
+
+export type StripContextParams = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * The caption as typed (Markdown).
+ */
+text: string, 
+/**
+ * The quoted message.
+ */
+replyTo: number | null, };
+
+export type StripAnswerFoldersParams = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * `add`, `zip`, `back` or `cancel`.
+ */
+answer: string, };
+
+export type StripAnswerLocationParams = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * `send`, `hold` or `dismiss`.
+ */
+answer: string, 
+/**
+ * "Remember my choice": `ask`, `always` or `never` (applied answers only).
+ */
+remember: string | null, };
+
+export type StripAnswerLocationResult = { 
+/**
+ * The answer did something (not stale, a question stood).
+ */
+applied: boolean, 
+/**
+ * Files went out with it.
+ */
+sent: boolean, };
+
+export type StripSendParams = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * The caption (Markdown).
+ */
+text: string, 
+/**
+ * The quoted message.
+ */
+replyTo: number | null, };
+
+export type StripSendResult = { 
+/**
+ * What the press did.
+ */
+step: string, };
+
+export type StripRow = { 
+/**
+ * The row's id.
+ */
+id: number, 
+/**
+ * The file name.
+ */
+name: string, 
+/**
+ * `image`, `gif`, `video`, `audio`, `voice` or `file`.
+ */
+kind: string, 
+/**
+ * The file may be previewed (`strip.thumb`).
+ */
+picture: boolean, 
+/**
+ * "1.2 MB"; empty while unknown.
+ */
+size: string, 
+/**
+ * Why it cannot be sent; empty when it can.
+ */
+reason: string, 
+/**
+ * The message it travels in, from 1; 0 unknown.
+ */
+part: number, 
+/**
+ * First file of its message.
+ */
+partFirst: boolean, 
+/**
+ * Last file of its message.
+ */
+partLast: boolean, 
+/**
+ * The joining line passes this row.
+ */
+partThrough: boolean, 
+/**
+ * It can be sent as the file it is instead.
+ */
+canOriginal: boolean, 
+/**
+ * It is sent as the file it is.
+ */
+asFile: boolean, 
+/**
+ * A line worth knowing that holds nothing back.
+ */
+note: string, 
+/**
+ * For a folder: where it stands; empty for a file.
+ */
+stage: string, 
+/**
+ * For a folder being packed: thousandths.
+ */
+progress: number, 
+/**
+ * The second line speaks of the location.
+ */
+located: boolean, };
+
+export type StripSummary = { 
+/**
+ * Files.
+ */
+files: number, 
+/**
+ * Folders that wait or work.
+ */
+folders: number, 
+/**
+ * Files the network cannot take.
+ */
+refused: number, 
+/**
+ * Messages the files become (0 while unplanned).
+ */
+messages: number, 
+/**
+ * The caption goes first as text of its own.
+ */
+leadText: boolean, 
+/**
+ * "7 files, 4 messages · 12.4 MB".
+ */
+text: string, };
+
+export type StripCounts = { 
+/**
+ * Rows (files and folders).
+ */
+attachments: number, 
+/**
+ * What a press of Send would take now.
+ */
+sendable: number, 
+/**
+ * Refused files.
+ */
+refused: number, 
+/**
+ * Messages (files plus the caption's).
+ */
+messages: number, 
+/**
+ * The core's plan is in.
+ */
+planned: boolean, };
+
+export type StripPreparing = { 
+/**
+ * Files being prepared.
+ */
+files: number, 
+/**
+ * Of them, copied already.
+ */
+done: number, };
+
+export type StripFolderQuestion = { 
+/**
+ * "Send a Folder".
+ */
+title: string, 
+/**
+ * What the folders hold.
+ */
+text: string, 
+/**
+ * What a walk left out.
+ */
+skipped: string, 
+/**
+ * The first answer.
+ */
+addLabel: string, 
+/**
+ * What it does.
+ */
+addHint: string, 
+/**
+ * The second answer.
+ */
+zipLabel: string, 
+/**
+ * What it does.
+ */
+zipHint: string, 
+/**
+ * The second answer can be given.
+ */
+canZip: boolean, 
+/**
+ * The second question.
+ */
+confirm: string, 
+/**
+ * Its yes.
+ */
+confirmLabel: string, 
+/**
+ * The user is at the second step.
+ */
+confirming: boolean, };
+
+export type StripLocationQuestion = { 
+/**
+ * The title.
+ */
+title: string, 
+/**
+ * The text.
+ */
+text: string, 
+/**
+ * "and %1 more".
+ */
+more: string, 
+/**
+ * What Don't Send still sends.
+ */
+stillGoes: string, 
+/**
+ * The focus belongs on Don't Send.
+ */
+focusDontSend: boolean, 
+/**
+ * What a screen reader is told.
+ */
+accessible: string, 
+/**
+ * "Send with Location".
+ */
+sendLabel: string, 
+/**
+ * "Don't Send".
+ */
+holdLabel: string, 
+/**
+ * "Remember my choice".
+ */
+rememberLabel: string, 
+/**
+ * "You can change this in Settings."
+ */
+settingsHint: string, 
+/**
+ * The names of the files.
+ */
+names: Array<string>, 
+/**
+ * How many files.
+ */
+count: number, };
+
+export type StripState = { 
+/**
+ * Conversation id.
+ */
+chat: number, 
+/**
+ * The rows.
+ */
+rows: Array<StripRow>, 
+/**
+ * The summary.
+ */
+summary: StripSummary, 
+/**
+ * The counts.
+ */
+counts: StripCounts, 
+/**
+ * The hint under the strip.
+ */
+hint: string, 
+/**
+ * What the core still prepares.
+ */
+preparing: StripPreparing, 
+/**
+ * The folder question, when one stands.
+ */
+folderQuestion: StripFolderQuestion | null, 
+/**
+ * The location question, when one stands.
+ */
+locationQuestion: StripLocationQuestion | null, 
+/**
+ * A notice.
+ */
+notice: string | null, 
+/**
+ * An error.
+ */
+error: string | null, 
+/**
+ * The message a send was quoting, given back with any refusal that gives files back
+ * (whole or partial, as the Qt composer does) while the strip has no quote (one the
+ * client chose meanwhile stays). The client opens the quote when it gets this and has
+ * none, then tells the engine its quote with `strip.context`; the engine stops telling it
+ * at the next `strip.context` (with a quote, or with none once a state with this went
+ * out), `strip.send` or `strip.clear` (additive; absent when nothing was given back).
+ */
+replyTo: number | null, };
 
 export type ChatsDiff = { 
 /**

@@ -178,6 +178,14 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 }
 .mlabel { color: var(--vscode-descriptionForeground); font-size: 0.85em; }
 .mstate { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 3px; font-size: 0.9em; color: var(--vscode-descriptionForeground); }
+progress { -webkit-appearance: none; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--vscode-editorWidget-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35))); }
+progress::-webkit-progress-bar { background: var(--vscode-editorWidget-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35))); border-radius: 3px; }
+progress::-webkit-progress-value { background: var(--vscode-progressBar-background); border-radius: 3px; }
+/* without a value (indeterminate) a bar of the theme colour runs along the track */
+progress:not([value]) { background: linear-gradient(90deg, transparent 0, var(--vscode-progressBar-background) 40%, transparent 80%) 0 0 / 50% 100% no-repeat, var(--vscode-editorWidget-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35))); animation: kprog 1.4s linear infinite; }
+progress:not([value])::-webkit-progress-bar { background: transparent; }
+@keyframes kprog { from { background-position: -50% 0, 0 0; } to { background-position: 150% 0, 0 0; } }
+@media (prefers-reduced-motion: reduce) { progress:not([value]) { animation: none; } }
 .mstate progress { width: 140px; height: 6px; }
 .mstate.failed .note { color: var(--vscode-errorForeground); }
 .mstate .note { font-style: normal; }
@@ -222,3 +230,67 @@ body.icons .ficon .badge { display: none; }
 .pic.clip { position: relative; }
 .player.clipplayer { position: absolute; inset: 0; margin: 0; pointer-events: none; }
 .player.clipplayer video { width: 100%; height: 100%; max-height: none; object-fit: cover; border-radius: inherit; }
+
+/* ---- the attachment strip, its questions and the drop overlay ---- */
+.strip { margin-bottom: 6px; font-size: 0.92em; }
+.strip[hidden] { display: none; }
+.chips { display: flex; flex-direction: column; max-height: 30vh; overflow-y: auto; }
+.chip {
+  display: flex; align-items: stretch; gap: 8px; padding: 3px 4px 3px 0; border-radius: 3px;
+}
+.chip:hover { background: var(--vscode-list-hoverBackground); }
+.chip:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.chip .grp { flex: none; width: 3px; background: transparent; }
+.chip .grp.on { background: var(--vscode-textLink-foreground); }
+.chip .grp.first { border-top-left-radius: 3px; border-top-right-radius: 3px; margin-top: 2px; }
+.chip .grp.last { border-bottom-left-radius: 3px; border-bottom-right-radius: 3px; margin-bottom: 2px; }
+.chip .thumb {
+  flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;
+  overflow: hidden; border-radius: 4px; background: var(--vscode-editor-inactiveSelectionBackground); font-size: 1.3em;
+}
+body.icons .emo { display: none; }
+.chip .thumb .ci { font-size: 22px; }
+.chip .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.chip .cinfo { flex: 1; min-width: 0; }
+.chip .cname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip .cmeta, .chip .cnote { color: var(--vscode-descriptionForeground); font-size: 0.9em; }
+.chip .cnote { white-space: normal; overflow-wrap: anywhere; }
+.chip .creason { color: var(--vscode-errorForeground); white-space: normal; overflow-wrap: anywhere; }
+.chip.refused .cname { color: var(--vscode-errorForeground); }
+.chip .cfile { display: inline-flex; align-items: center; gap: 4px; font-size: 0.9em; color: var(--vscode-descriptionForeground); }
+.chip progress { display: block; width: 140px; height: 6px; margin-top: 2px; }
+.chip .cx { align-self: flex-start; background: transparent; color: inherit; padding: 0 6px; font-size: 1.1em; line-height: 1.2; }
+.chip .cx:hover { background: var(--vscode-toolbar-hoverBackground); }
+.sinfo, .shint, .sbusy { color: var(--vscode-descriptionForeground); }
+.sinfo:empty, .shint:empty, .sbusy:empty, .snotice:empty, .serror:empty { display: none; }
+.snotice { color: var(--vscode-foreground); }
+.serror { color: var(--vscode-errorForeground); }
+.sbusy .cancelAdd { margin-left: 6px; }
+#attach { background: transparent; color: inherit; height: 28px; padding: 0 8px; }
+#attach:hover { background: var(--vscode-toolbar-hoverBackground); }
+
+dialog.sdlg {
+  max-width: min(480px, 90vw); padding: 14px 16px; border-radius: 6px;
+  color: var(--vscode-foreground); background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent));
+}
+dialog.sdlg::backdrop { background: rgba(0, 0, 0, 0.4); }
+.sdlg h2 { margin: 0 0 8px; font-size: 1.1em; }
+.sdlg p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sdlg .dquiet { color: var(--vscode-descriptionForeground); font-size: 0.9em; }
+.sdlg .dnames { margin: 0 0 8px; padding-left: 18px; overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; }
+.sdlg .remember { display: block; margin: 8px 0; }
+.sdlg button { display: block; width: 100%; margin: 0 0 4px; padding: 4px 10px; }
+.sdlg button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.sdlg button.primary:hover { background: var(--vscode-button-hoverBackground); }
+.sdlg button:disabled { opacity: 0.5; cursor: default; }
+.sdlg .dfoot { display: flex; gap: 6px; margin-top: 8px; }
+.sdlg .dfoot button { width: auto; flex: 1; margin: 0; }
+
+.dropzone {
+  position: fixed; inset: 8px; z-index: 50; display: flex; align-items: center; justify-content: center;
+  pointer-events: none; font-size: 1.3em; font-weight: 600;
+  color: var(--vscode-foreground); background: var(--vscode-editor-background);
+  border: 2px dashed var(--vscode-focusBorder); border-radius: 8px; opacity: 0.92;
+}
+.dropzone[hidden] { display: none; }
