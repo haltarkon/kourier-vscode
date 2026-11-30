@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { connectOrStart } from "../src/engine";
+import { connectOrStart, engineBinary, isExecutableFile } from "../src/engine";
 
 const FAKE = `
 const net = require("node:net");
@@ -78,4 +78,33 @@ test("a missing binary is reported", async () => {
   } finally {
     fs.rmSync(s.dir, { recursive: true, force: true });
   }
+});
+
+test("engineBinary: the setting, else the bundled engine if executable, else PATH", () => {
+  const ext = "/ext/kourier-0.1.0-linux-x64";
+  const bundled = path.join(ext, "bin", "kourier-engine");
+  const yes = () => true;
+  const no = () => false;
+  assert.deepEqual(engineBinary("/opt/k/engine", ext, yes), { binary: "/opt/k/engine", source: "setting" });
+  assert.deepEqual(engineBinary("/opt/k/engine", ext, no), { binary: "/opt/k/engine", source: "setting" });
+  assert.deepEqual(engineBinary("", ext, yes), { binary: bundled, source: "bundled" });
+  assert.deepEqual(engineBinary(undefined, ext, yes), { binary: bundled, source: "bundled" });
+  // only the bundled path is asked about
+  const asked: string[] = [];
+  engineBinary("", ext, (f) => (asked.push(f), false));
+  assert.deepEqual(asked, [bundled]);
+  assert.deepEqual(engineBinary("", ext, no), { binary: "kourier-engine", source: "PATH" });
+  assert.deepEqual(engineBinary("  ", ext, no), { binary: "kourier-engine", source: "PATH" });
+});
+
+test("isExecutableFile: a regular executable file only", () => {
+  const s = scratch();
+  const exe = path.join(s.dir, "x");
+  fs.writeFileSync(exe, "#!/bin/sh\n", { mode: 0o755 });
+  const plain = path.join(s.dir, "p");
+  fs.writeFileSync(plain, "x", { mode: 0o644 });
+  assert.equal(isExecutableFile(exe), true);
+  assert.equal(isExecutableFile(plain), false);
+  assert.equal(isExecutableFile(s.dir), false);
+  assert.equal(isExecutableFile(path.join(s.dir, "none")), false);
 });

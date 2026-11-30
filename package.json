@@ -2,7 +2,7 @@
   "name": "kourier-vscode",
   "displayName": "Kourier",
   "description": "Your Signal and WhatsApp chats in VS Code: a chat list in the side bar, each chat in a tab.",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "publisher": "kourier",
   "license": "AGPL-3.0-only",
   "private": true,
@@ -559,7 +559,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "Path of the `kourier-engine` binary. Empty: `kourier-engine` on `PATH`."
+          "markdownDescription": "Path of the `kourier-engine` binary. Empty: the engine inside the extension (`bin/kourier-engine` of the installed VSIX) if there is one, else `kourier-engine` on `PATH`."
         },
         "kourier.engineArgs": {
           "type": "array",

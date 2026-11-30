@@ -14,6 +14,42 @@ const ALREADY_RUNNING = 3;
 /** How long a starting engine may take to say it is ready. */
 const START_TIMEOUT_MS = 60_000;
 
+/** The engine's name on PATH, and where a VSIX carries its own (`<extension>/bin/`). */
+export const ENGINE_NAME = "kourier-engine";
+
+/** Which engine a start uses and why (the output channel says it). */
+export interface EngineChoice {
+  binary: string;
+  source: "setting" | "bundled" | "PATH";
+}
+
+/**
+ * The engine binary: the setting `kourier.enginePath` if it is not empty; else the one the VSIX
+ * carries, `<extensionPath>/bin/kourier-engine`, if it is executable; else `kourier-engine` on PATH.
+ * `isExecutable` is the file test (a parameter, so the choice is pure).
+ */
+export function engineBinary(
+  setting: string | undefined,
+  extensionPath: string,
+  isExecutable: (file: string) => boolean,
+): EngineChoice {
+  if (setting && setting.trim() !== "") return { binary: setting, source: "setting" };
+  const bundled = path.join(extensionPath, "bin", ENGINE_NAME);
+  if (isExecutable(bundled)) return { binary: bundled, source: "bundled" };
+  return { binary: ENGINE_NAME, source: "PATH" };
+}
+
+/** Whether `file` is a regular file the user may execute. */
+export function isExecutableFile(file: string): boolean {
+  try {
+    if (!fs.statSync(file).isFile()) return false;
+    fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface EngineOptions {
   /** The binary (a path, or a name looked up on PATH). */
   binary: string;

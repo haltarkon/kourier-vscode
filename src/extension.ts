@@ -8,7 +8,7 @@ import * as vscode from "vscode";
 import { Avatars } from "./avatars";
 import { Client } from "./client";
 import { filePaths } from "./attach";
-import { connectOnce, connectOrStart, defaultSocket } from "./engine";
+import { connectOnce, connectOrStart, defaultSocket, engineBinary, isExecutableFile } from "./engine";
 import { reattach } from "./reattach";
 import { LinkPanel } from "./link";
 import { networkItems, pickNetwork, settleRestart } from "./linkflow";
@@ -53,6 +53,7 @@ class Kourier implements vscode.Disposable, PanelHost {
   readonly avatars: Avatars;
   readonly tree: ChatTree;
   readonly extensionUri: vscode.Uri;
+  private readonly extensionPath: string;
   readonly highlighter: Highlighter;
   readonly media: MediaService;
   private readonly viewers = new Map<number, ViewerPanel>();
@@ -80,6 +81,7 @@ class Kourier implements vscode.Disposable, PanelHost {
 
   constructor(context: vscode.ExtensionContext) {
     this.extensionUri = context.extensionUri;
+    this.extensionPath = context.extensionPath;
     this.avatars = new Avatars(() => this.current);
     this.tree = new ChatTree(() => this.current, this.avatars);
     const view = vscode.window.createTreeView("kourier.chats", {
@@ -401,7 +403,9 @@ class Kourier implements vscode.Disposable, PanelHost {
   private async doConnect(afterRestart = false): Promise<void> {
     if (this.client()) return;
     const cfg = vscode.workspace.getConfiguration("kourier");
-    const binary = cfg.get<string>("enginePath") || "kourier-engine";
+    const choice = engineBinary(cfg.get<string>("enginePath"), this.extensionPath, isExecutableFile);
+    const binary = choice.binary;
+    this.log(`engine: ${choice.source === "setting" ? "the setting kourier.enginePath" : choice.source === "bundled" ? "the one inside the extension" : "kourier-engine on PATH"}: ${binary}`);
     const args = cfg.get<string[]>("engineArgs") ?? [];
     const socket = cfg.get<string>("socketPath") || defaultSocket();
     this.setState("connecting");

@@ -234,7 +234,7 @@ tick for pictures, and an x). The engine decides and asks (`strip.*`, protocol 2
 
 | Setting | Default | What |
 |---|---|---|
-| `kourier.enginePath` | `kourier-engine` on `PATH` | the engine binary |
+| `kourier.enginePath` | the engine inside the extension (`bin/kourier-engine` of a VSIX) if it is executable, else `kourier-engine` on `PATH` | the engine binary; the output channel says which one was started |
 | `kourier.engineArgs` | `[]` | more arguments, e.g. `["--fixture"]` for the test network |
 | `kourier.socketPath` | `$XDG_RUNTIME_DIR/kourier-vscode/engine.sock` | the socket (its directory is made 0700) |
 | `kourier.notifications` | `true` | VS Code notifications for new messages |

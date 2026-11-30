@@ -3,3 +3,5 @@ out/
 *.vsix
 # hidden runs: scratch profiles, logs and pictures
 .run/
+# the VSIX packer's output (scripts/package.mjs)
+dist/
