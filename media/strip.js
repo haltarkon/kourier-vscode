@@ -336,7 +336,7 @@
       cb.setAttribute("aria-label", q.rememberLabel);
       lab.append(cb, document.createTextNode(" " + q.rememberLabel));
       d.appendChild(lab);
-      if (q.settingsHint) d.appendChild(label("dquiet", q.settingsHint));
+      d.appendChild(label("dquiet", SL.LOCATION_HINT));
       const foot = el("div", "dfoot");
       const send = btn(q.sendLabel, q.sendLabel, () => answerLocation("send", cb.checked), "primary");
       const hold = btn(q.holdLabel, q.holdLabel, () => answerLocation("hold", cb.checked));

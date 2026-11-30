@@ -12,6 +12,10 @@
 // (N1); (9) the upload bar and its x in the --fixture-uploads chat; (10) synthetic DragEvents: the VS Code URI list with 3
 // files, File objects only, dragenter's defaultPrevented (U2); (11) hide/show the tab and a webview reload keep the strip;
 // (12) an engine restart (the engine's PID, found by its socket in /proc, is terminated) clears the chips (F4).
+// X4c3 (15): the remembered location choice: located.jpg as a file, the question, "Remember my choice" + Don't Send; send
+// again: no dialog and the engine's refusal words stay on the chip (refusal-reason); the command "Kourier: Files with
+// Location Data…" shows "Never send" as current (location-setting); pick "Ask each time" (the chip's words change at
+// once); send again: the dialog is back and its hint line names the command; Don't Send. The pref ends at ask.
 // Needs KOURIER_UPLOADS=1 and the fixtures in ../x4c-fixtures (the chat of the uploads: KOURIER_UPLOADS_CHAT).
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -23,7 +27,7 @@ if (out) fs.mkdirSync(out, { recursive: true });
 process.env.KOURIER_CDP_PORT ||= "9451";
 const A = "ws-a";
 const T = "Sol Vireo";
-const N = 14;
+const N = 15;
 const FIX = path.resolve(here, "..", "..", "x4c-fixtures");
 const RUN = path.resolve(here, "..", ".run");
 const SOCK = path.join(RUN, "sock", "engine.sock");
@@ -500,6 +504,63 @@ await run(14, "a timeline scrolled up stays where it is when the strip appears",
   const b1 = logBox();
   step(JSON.stringify([b0, b1]));
   assert(b1.top === b0.top, "scrollTop moved: " + JSON.stringify([b0, b1]));
+  await clearChips();
+});
+
+await run(15, "the remembered location choice is seen and changed from the palette", async () => {
+  await clearChips();
+  await attachByHook("located", [path.join(FIX, "located.jpg")]);
+  await until("chip of the located picture", () => chips().find((x) => /located/.test(x.name ?? "")), 30000);
+  cdp("wclick", cur, '#strip .chip [data-role="asfile"]');
+  await until("sent as file ticked", () => chips()[0]?.cb === true, 15000);
+  const before = ownCount();
+  setText("one more");
+  await sleep(700);
+  cdp("wclick", cur, "#send");
+  await until("location dialog", () => dialogOpen("location"), 30000);
+  await sleep(500);
+  cdp("wclick", cur, "dialog.location .remember input");
+  await sleep(300);
+  assert(wev(`doc.querySelector('dialog.location .remember input').checked`) === true, "Remember my choice is not ticked");
+  cdp("wclick", cur, "dialog.location .dfoot button:not(.primary)");
+  await until("dialog closed", () => !dialogOpen("location"), 15000);
+  await until("the chip says why it stays", () => /Settings/.test(wev(`doc.querySelector('#strip .chip .creason')?.textContent ?? ''`) ?? ""), 15000);
+  // send again: no dialog, the file stays with the engine's refusal words
+  cdp("wclick", cur, "#send");
+  await sleep(3000);
+  assert(!dialogOpen("location"), "the dialog came back under Never send");
+  const reason = wev(`doc.querySelector('#strip .chip .creason')?.textContent ?? ''`);
+  step("refusal: " + reason);
+  assert(chipCount() === 1 && ownCount() === before && /Not sent/.test(reason), `kept: chips ${chipCount()}, own ${ownCount()}, reason "${reason}"`);
+  shot("refusal-reason.png");
+  // the command shows the standing choice
+  await palette("Kourier: Files with Location Data");
+  const title = () => ev(`document.querySelector('${QI} .quick-input-title')?.textContent ?? ''`);
+  await until("the setting's quick pick", () => title() === "Files with location data");
+  await sleep(600);
+  const rows = ev(`[...document.querySelectorAll('${QI} .monaco-list-row')].map(r => ({ text: r.innerText.replace(/\\s+/g, ' ').trim(), focused: r.classList.contains('focused') }))`);
+  step(JSON.stringify(rows));
+  assert(rows.length === 3, "rows: " + JSON.stringify(rows));
+  const cur3 = rows.find((r) => /Never send/.test(r.text));
+  assert(cur3 && /Current/.test(cur3.text) && cur3.focused, "Never send is not the current, active row: " + JSON.stringify(rows));
+  assert(rows.filter((r) => /Current/.test(r.text)).length === 1, "more than one Current: " + JSON.stringify(rows));
+  shot("location-setting.png");
+  cdp("type", "Ask each");
+  await sleep(700);
+  key("Enter");
+  await until("the picker closed", () => !quickVisible(), 15000);
+  // the strip's words follow the new value at once (published again by the engine)
+  await until("the chip's words say Send asks again", () => /asks again/.test(wev(`doc.querySelector('#strip .chip .creason')?.textContent ?? ''`) ?? ""), 15000);
+  cdp("wclick", cur, "#send");
+  await until("location dialog again", () => dialogOpen("location"), 30000);
+  await sleep(500);
+  const d = dialogText("location");
+  assert(d.text.includes('You can change this with "Kourier: Files with Location Data\u2026".'), "the hint line: " + d.text);
+  assert(!/in Settings/.test(d.text), "the engine's Settings hint is shown: " + d.text);
+  shot("location-dialog-hint.png");
+  cdp("wclick", cur, "dialog.location .dfoot button:not(.primary)");
+  await until("dialog closed", () => !dialogOpen("location"), 15000);
+  assert(chipCount() === 1 && ownCount() === before, "the held file went");
   await clearChips();
 });
 

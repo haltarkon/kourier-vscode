@@ -23,7 +23,8 @@ import * as share from "./sharecmd";
 import { TerminalWatch } from "./terminal";
 import { Connection } from "./rpc";
 import { ChatTree } from "./tree";
-import type { NotifyEvent } from "./wire";
+import type { NotifyEvent, PrefsState } from "./wire";
+import { activePrefItem, isMethodNotFound, OLD_ENGINE, prefPickItems, type PrefPickItem } from "./prefscore";
 
 let state: Kourier | undefined;
 
@@ -126,6 +127,7 @@ class Kourier implements vscode.Disposable, PanelHost {
         this.sendToChat(await share.fromFiles(uri, uris)),
       ),
       cmd("kourier.attachFile", () => this.attachFile()),
+      cmd("kourier.locationFiles", () => this.locationFiles()),
       cmd("kourier.attachToChat", (uri?: vscode.Uri, uris?: vscode.Uri[]) => this.attachToChat(uri, uris)),
       ...(testHooksOn()
         ? [
@@ -218,6 +220,49 @@ class Kourier implements vscode.Disposable, PanelHost {
     const p = this.activePanel();
     if (p) return p.chatId;
     return this.quick.pickChat(title);
+  }
+
+  /** Files with Location Data…: the engine's remembered choice as a quick pick; a pick changes it. */
+  private async locationFiles(): Promise<void> {
+    const c = this.client();
+    if (!c) {
+      void vscode.window.showWarningMessage("Kourier is not connected to its engine.", "Reconnect").then((pick) => {
+        if (pick) void this.connect();
+      });
+      return;
+    }
+    let state: PrefsState;
+    try {
+      state = await c.prefsGet();
+    } catch (e) {
+      if (isMethodNotFound(e)) void vscode.window.showInformationMessage(OLD_ENGINE);
+      else void vscode.window.showWarningMessage(`Kourier: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    const choice = state.locationFiles;
+    const items = prefPickItems(choice);
+    const pick = await new Promise<PrefPickItem | undefined>((resolve) => {
+      const qp = vscode.window.createQuickPick<PrefPickItem>();
+      qp.title = choice.title;
+      qp.items = items;
+      const now = activePrefItem(items);
+      if (now) qp.activeItems = [now];
+      qp.onDidAccept(() => {
+        resolve(qp.selectedItems[0]);
+        qp.hide();
+      });
+      qp.onDidHide(() => {
+        resolve(undefined);
+        qp.dispose();
+      });
+      qp.show();
+    });
+    if (!pick || pick.current) return;
+    try {
+      await c.prefsSetLocationFiles(pick.id);
+    } catch (e) {
+      void vscode.window.showWarningMessage(`Kourier: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   /** Attach File…: the dialog, then the picked paths into the strip of the chat (not sent). */

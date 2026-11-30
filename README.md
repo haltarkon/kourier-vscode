@@ -204,6 +204,14 @@ tick for pictures, and an x). The engine decides and asks (`strip.*`, protocol 2
   command `Kourier: Attach File…`, and Explorer's `Send as Attachment` (files and folders). A folder asks once: add the
   files inside or send one archive. A located photo asks about its location under "Ask each time"; the answer is
   acknowledged by the host (`stripAnswered`), so the composer clears only after the send went through.
+- **The remembered choice about located files.** "Remember my choice" in that question goes into the engine
+  profile's `location_files` (Ask each time / Always send / Never send). The command `Kourier: Files with Location Data…`
+  (palette only, while connected) reads it with `prefs.get` and shows a quick pick titled by the engine's words, one item per
+  choice (label and its explaining sentence), the standing one marked "Current" and active; picking another calls
+  `prefs.set`, and the strip's chips then say the new reason at once. Not connected: the "not connected" warning; an
+  engine without `prefs.get`: "This engine cannot change it; update Kourier." The question's last line reads
+  `You can change this with "Kourier: Files with Location Data…".` (`LOCATION_HINT` in `media/striplogic.js`, instead of
+  the engine's "in Settings", since there is no settings page here). Pure pick items: `src/prefscore.ts`.
 - **Focus and scroll.** Taking a chip off by the keyboard (Delete, or Enter/Space on its x) moves the focus to the next
   chip, else the previous one, else the text box (`focusAfterRemoval`); a mouse removal gives it back to the text box. The timeline
   remembers whether it stands at its end (from its own scroll events and after each scroll of ours) and a
@@ -215,9 +223,9 @@ tick for pictures, and an x). The engine decides and asks (`strip.*`, protocol 2
   `KOURIER_UPLOADS=1` for `run-hidden.sh` (`--fixture-uploads`: the uploads of the lowest plain direct chat stay open, for
   the upload bar and its x).
 - **Proof**: `KOURIER_UPLOADS=1 KOURIER_CDP_PORT=9451 KOURIER_TEST_OPEN_DIALOG='["<abs>/notes-one.txt","<abs>/notes-two.md"]'
-  KOURIER_ENGINE=... scripts/run-hidden.sh`, then `node scripts/check-x4c.mjs <dir>`: 14 cases, 14/14 green on the last clean run (paste, big paste,
+  KOURIER_ENGINE=... scripts/run-hidden.sh`, then `node scripts/check-x4c.mjs <dir>`: 15 cases, 15/15 green on the last clean run (paste, big paste,
   two files, Send as file and its focus, remove, Markdown caption send, folder, located photo, upload bar, drops, reload,
-  engine restart, the timeline's end with and without scrolling up). `KOURIER_ONLY=13,14` runs chosen cases only. The
+  engine restart, the timeline's end with and without scrolling up, the remembered location choice seen and changed from the palette). `KOURIER_ONLY=13,14` runs chosen cases only. The
   engine restart case needs `Kourier: Reconnect` afterwards (the extension does not start the engine again by itself).
   The uploads chat is "Juno Kestrel" (`KOURIER_UPLOADS_CHAT` overrides). A synthetic drop shows that the page calls
   `preventDefault`, not that VS Code's own drop layer stays out of the way: that stays for a person's check.
@@ -252,7 +260,8 @@ tick for pictures, and an x). The engine decides and asks (`strip.*`, protocol 2
 | `src/stripcore.ts`, `src/panelstrip.ts`, `src/attach.ts` | X4c2 strip: the URI-list reader, validators, paste threads and state keeper; a tab's strip half (host side of `strip.*`); the paperclip, Attach File and Send as Attachment |
 | `media/strip.js`, `media/striplogic.js` | the strip's drawing, dialogs, paste/drop listeners; its pure rules (chunk plan, drop choice, step map, question gate, focus and timeline-end rules), shared with the unit tests |
 | `test/strip.test.ts`, `test/striplogic.test.ts`, `test/panelstrip.test.ts` | the strip's unit tests (reader and keeper, pure rules, host half with a fake client) |
-| `scripts/check-x4c.mjs` | the X4c2 proof on a hidden run (driver, one function per case) |
+| `src/prefscore.ts`, `test/prefs.test.ts` | X4c3: the pick items of `Kourier: Files with Location Data…`, the old-engine test, and their tests (with the hint line against package.json) |
+| `scripts/check-x4c.mjs` | the X4c2/X4c3 proof on a hidden run (driver, one function per case) |
 | `test/` | unit tests of the parts that run without VS Code (`node --test`) |
 | `scripts/` | the hidden run: VS Code in a nested KWin against a fixture engine, driven over CDP |
 

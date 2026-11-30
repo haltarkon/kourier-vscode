@@ -10,6 +10,13 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
+  /**
+   * The line under the location question. The engine's own `settingsHint` says "Settings"; there
+   * is no settings page here, so the page shows this, naming the command (title of
+   * `kourier.locationFiles` in package.json; a test keeps the two together).
+   */
+  const LOCATION_HINT = 'You can change this with "Kourier: Files with Location Data\u2026".';
+
   /** The most raw bytes of one `strip.paste` call (the wire's chunk). */
   const PIECE = 4 * 1024 * 1024;
   /** The most files read at once. */
@@ -390,5 +397,5 @@
     return "codicon-file";
   }
 
-  return { PIECE, chipIcon, pinAfterScroll, focusAfterRemoval, END_SLACK, MAX_ACTIVE, MAX_LIST, plan, hasEntry, dropChoice, dragTakes, stepMap, guard, questionGate, rememberWord, dialogGuards, locationFocus, folderFocus, replyRule, contextMessage, inUse, preparingText, moreText, pasteQueue };
+  return { LOCATION_HINT, PIECE, chipIcon, pinAfterScroll, focusAfterRemoval, END_SLACK, MAX_ACTIVE, MAX_LIST, plan, hasEntry, dropChoice, dragTakes, stepMap, guard, questionGate, rememberWord, dialogGuards, locationFocus, folderFocus, replyRule, contextMessage, inUse, preparingText, moreText, pasteQueue };
 });

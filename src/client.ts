@@ -22,6 +22,8 @@ import {
   type StripAddParams,
   type StripAddResult,
   type StripAnswerFoldersParams,
+  type PrefsSetParams,
+  type PrefsState,
   type StripAnswerLocationParams,
   type StripAnswerLocationResult,
   type StripAsFileParams,
@@ -299,6 +301,16 @@ export class Client extends EventEmitter<ClientEvents> {
 
   stripClear(chat: number): Promise<unknown> {
     return this.conn.request(Methods.stripClear, { chat });
+  }
+
+  prefsGet(): Promise<PrefsState> {
+    return this.conn.request<PrefsState>(Methods.prefsGet, {});
+  }
+
+  /** Changes the choice about files with location data (`ask`, `always`, `never`). */
+  prefsSetLocationFiles(word: string): Promise<PrefsState> {
+    const params: PrefsSetParams = { locationFiles: word };
+    return this.conn.request<PrefsState>(Methods.prefsSet, params);
   }
 
   stripGet(chat: number): Promise<StripState> {

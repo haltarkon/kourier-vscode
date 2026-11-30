@@ -45,6 +45,8 @@ export const Methods = {
   stripClear: "strip.clear",
   stripGet: "strip.get",
   stripThumb: "strip.thumb",
+  prefsGet: "prefs.get",
+  prefsSet: "prefs.set",
   chatsDiff: "chats.diff",
   accountsChanged: "accounts.changed",
   chatDiff: "chat.diff",
@@ -1483,6 +1485,47 @@ applied: boolean,
  * Files went out with it.
  */
 sent: boolean, };
+
+export type PrefOption = { 
+/**
+ * The word the wire uses: `ask`, `always` or `never`.
+ */
+id: string, 
+/**
+ * The menu entry ("Ask each time").
+ */
+label: string, 
+/**
+ * The sentence that says what it does.
+ */
+detail: string, };
+
+export type PrefChoice = { 
+/**
+ * What it is about ("Files with location data").
+ */
+title: string, 
+/**
+ * The `id` of the choice that stands.
+ */
+value: string, 
+/**
+ * Every choice, in the order to show.
+ */
+choices: Array<PrefOption>, };
+
+export type PrefsState = { 
+/**
+ * What is done with files that hold where they were taken (the question of
+ * `strip.send`; the choice `strip.answerLocation`'s `remember` writes).
+ */
+locationFiles: PrefChoice, };
+
+export type PrefsSetParams = { 
+/**
+ * `ask`, `always` or `never`; absent or null leaves the choice as it is.
+ */
+locationFiles: string | null, };
 
 export type StripSendParams = { 
 /**

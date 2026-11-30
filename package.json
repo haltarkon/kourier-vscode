@@ -224,6 +224,11 @@
         "category": "Kourier"
       },
       {
+        "command": "kourier.locationFiles",
+        "title": "Files with Location Data…",
+        "category": "Kourier"
+      },
+      {
         "command": "kourier.attachToChat",
         "title": "Send as Attachment",
         "category": "Kourier"
@@ -371,6 +376,10 @@
         {
           "command": "kourier.attachFile",
           "when": "kourier.state == connected && !kourier.noAccounts"
+        },
+        {
+          "command": "kourier.locationFiles",
+          "when": "kourier.state == connected"
         },
         {
           "command": "kourier.attachToChat",
